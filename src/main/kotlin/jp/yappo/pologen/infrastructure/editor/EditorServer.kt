@@ -117,7 +117,10 @@ internal class EditorRoutes(
                         site.rebuild()
                         emptyMap<String, String>()
                     }
-                    "/api/list" -> mapOf("title" to site.settings.site.title, "articles" to site.articles(), "drafts" to site.drafts(), "contentOrigin" to contentOrigin)
+                    "/api/list" -> mapOf(
+                        "title" to site.settings.site.title, "tagsEnabled" to site.settings.tags.enabled,
+                        "articles" to site.articles(), "drafts" to site.drafts(), "contentOrigin" to contentOrigin,
+                    )
                     "/api/open" -> site.open(req.get("article")?.asString)
                     "/api/draft" -> site.read(req["id"].asString)
                     "/api/save" -> site.save(req["id"].asString, req["revision"].asLong, req["source"].asString)

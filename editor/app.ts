@@ -3,11 +3,13 @@ import { EditorView } from "@codemirror/view"
 import type { ChangeSet } from "@codemirror/state"
 import { setupSettings } from "./settings"
 import { setupDiff } from "./diff"
+import { normalizeTags, parseManuscript } from "./manuscript"
 
 type Draft = { id: string, article?: string, source: string, revision: number, destination?: string }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const title = $<HTMLTextAreaElement>("title")
+const tags = $<HTMLInputElement>("articleTags")
 const urlDate = $<HTMLInputElement>("urlDate")
 const slug = $<HTMLInputElement>("slug")
 const proof = $<HTMLIFrameElement>("proof")
@@ -18,8 +20,8 @@ let article = params.get("article")
 let draft: Draft
 let contentOrigin: string
 let editor: EditorView
-let initialTitle: string, titleLine: string, initialBody: string, lineEnding: string
-let hadSeparator: boolean
+let manuscript: ReturnType<typeof parseManuscript>
+let tagsEnabled: boolean
 const imagePositions = new Map<symbol, number>()
 let timer, previewTimer, saving = Promise.resolve(), busy = false, dirty = false
 let uploading = Promise.resolve()
@@ -87,11 +89,10 @@ function run(task: () => Promise<unknown>) {
 }
 
 function source() {
-    const line = title.value === initialTitle ? titleLine :
-        (/^title:( |$)/.test(titleLine) ? "title: " : "") + title.value
-    const body = editor.state.doc.toString()
-    if (!hadSeparator && !body) return line
-    return line + lineEnding + (body === initialBody.replace(/\r\n|\r/g, "\n") ? initialBody : body.replace(/\n/g, lineEnding))
+    return manuscript.serialize(title.value, tags.value, editor.state.doc.toString())
+}
+function updateTagField() {
+    $("tagField").hidden = !tagsEnabled && !manuscript.hasTagLine && !tags.value
 }
 function flush() {
     clearTimeout(timer)
@@ -190,14 +191,13 @@ async function attach(files: File[], pos: number) {
     }
 }
 function startWriting() {
-    const match = /^(.*?)(\r\n|\r|\n|$)/.exec(draft.source)!
-    titleLine = match[1]
-    initialTitle = titleLine.replace(/^title:( |$)/, "")
-    title.value = initialTitle
+    manuscript = parseManuscript(draft.source)
+    title.value = manuscript.title
     $("titleMeasure").textContent = title.value
-    hadSeparator = !!match[2]
-    lineEnding = match[2] || "\n"
-    initialBody = draft.source.slice(match[0].length)
+    tags.value = manuscript.tags
+    updateTagField()
+    tags.addEventListener("input", () => changed())
+    tags.addEventListener("blur", () => { tags.value = normalizeTags(tags.value) })
     const workspace = $("workspace")
     workspace.hidden = $("writing").hidden = false
     $("documentKind").textContent = draft.article == null ? "新規の下書き" : "記事の編集"
@@ -205,7 +205,7 @@ function startWriting() {
         $("articlePath").hidden = false
         $("articlePath").textContent = "/" + draft.article
     }
-    editor = makeEditor($("body"), initialBody, changed, (files, pos) => {
+    editor = makeEditor($("body"), manuscript.body, changed, (files, pos) => {
         const job = attach(files, pos)
         uploading = Promise.all([uploading, job]).then(() => {}, showError)
     })
@@ -323,9 +323,11 @@ async function openArticle(existing?) {
 async function refreshSite() {
     const data = await api("list")
     contentOrigin = data.contentOrigin
+    tagsEnabled = data.tagsEnabled
     $("siteName").textContent = data.title
     document.title = data.title + " · Pologen"
     if (draftId) {
+        if (manuscript) updateTagField()
         if (draft && !proof.hidden) {
             await uploading
             await flush()

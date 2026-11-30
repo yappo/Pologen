@@ -122,6 +122,15 @@ button:disabled { opacity: .55; cursor: wait; }
 #title { width: 100%; resize: none; overflow: hidden; background: transparent; color: inherit; }
 #title::placeholder { color: #858176; }
 #title:focus { outline: none; }
+#tagField {
+    display: flex; align-items: center; gap: 12px; margin-top: 12px;
+    font: 400 .875rem/1.5 Inter, -apple-system, BlinkMacSystemFont, sans-serif; letter-spacing: normal;
+}
+#tagField label { flex: none; color: var(--muted); font-weight: 600; }
+#articleTags {
+    flex: 1; min-width: 0; padding: 6px 9px; border: 1px solid var(--rule); border-radius: 5px;
+    color: var(--ink); background: var(--paper);
+}
 #body { position: relative; }
 #body[data-empty]::before {
     content: "本文を書きはじめる…"; position: absolute; top: 4px; left: 0;

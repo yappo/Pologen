@@ -217,6 +217,61 @@ test("write, resume, preview and apply an article from the local blog", async ({
     }
 })
 
+test("edit Markdown tags separately from the body and publish the tag links", async ({page}) => {
+    test.setTimeout(90_000)
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pologen-article-tags-"))
+    const post = path.join(directory, "htdocs/talk")
+    fs.mkdirSync(post, {recursive:true})
+    fs.copyFileSync("build/e2e-site/config.toml", path.join(directory, "config.toml"))
+    fs.appendFileSync(path.join(directory, "config.toml"), "\n[tags]\nenabled = true\n")
+    const originalHeader = "tags: Perl,  Static Site, Perl  "
+    const originalBody = "\r\n発表の記録\r\n\r\ntags: 本文中の例\r\n"
+    const file = path.join(post, "index.md")
+    fs.writeFileSync(file, "発表\r\n" + originalHeader + "\r\n" + originalBody)
+    const server = await startEditor(directory)
+    try {
+        await page.goto(server.url + "?article=talk")
+        await clickAndWaitForRender(page, "この記事を編集", "/preview/")
+        const tags = page.getByRole("textbox", {name:"タグ", exact:true})
+        const body = page.getByRole("textbox", {name:"記事本文"})
+        const title = page.getByRole("textbox", {name:"記事タイトル"})
+        const preview = articlePreview(page)
+        const tagLinks = frame => frame.locator("article a").filter({hasText:/^#/})
+        await expect(tags).toHaveValue("Perl, Static Site")
+        await expect(body).not.toContainText("Static Site")
+        await expect(body).toContainText("tags: 本文中の例")
+        await expect(tagLinks(preview)).toHaveText(["#Perl", "#Static Site"])
+        await title.fill("発表記録")
+        await expect(page.getByRole("status")).toHaveText("保存済み")
+        const readDraft = async () => {
+            const id = new URL(page.url()).searchParams.get("draft")
+            const response = await page.request.post(server.url + "api/draft", {
+                headers: {"X-Pologen-Editor":"1", Origin:new URL(server.url).origin}, data:{id},
+            })
+            expect(response.ok()).toBe(true)
+            return (await response.json()).source
+        }
+        expect(await readDraft()).toBe("発表記録\r\n" + originalHeader + "\r\n" + originalBody)
+        await tags.fill("")
+        await expect(tagLinks(preview)).toHaveCount(0)
+        expect(await readDraft()).toBe("発表記録\r\n" + originalBody)
+        await page.reload()
+        await expect(tags).toHaveValue("")
+        await tags.fill("Perl, 日本語, Perl")
+        await expect(tagLinks(preview)).toHaveText(["#Perl", "#日本語"])
+        await page.reload()
+        await expect(tags).toHaveValue("Perl, 日本語")
+        await page.getByRole("button", {name:"記事生成", exact:true}).click()
+        await clickAndWaitForRender(page, "生成する", "/api/publish")
+        await expect(tagLinks(page.frameLocator("#site"))).toHaveText(["#Perl", "#日本語"])
+        expect(fs.readFileSync(file, "utf8")).toBe("発表記録\r\ntags: Perl, 日本語\r\n" + originalBody)
+        expect(fs.readFileSync(path.join(directory, "htdocs/tags/Perl/index.html"), "utf8")).toContain("発表記録")
+    } finally {
+        await server.stop()
+        fs.rmSync(directory, {recursive:true, force:true})
+    }
+})
+
 test("Markdown image captions sit below the image in the preview and generated article", async ({page}) => {
     test.setTimeout(90_000)
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pologen-captions-"))
@@ -477,6 +532,8 @@ test("all blog settings apply to the current draft, other tabs and generated fil
         await title.fill("書きかけの原稿")
         const body = page.getByRole("textbox", { name: "記事本文" })
         await body.fill("書きかけの本文")
+        const tags = page.getByRole("textbox", { name: "タグ", exact:true })
+        await expect(tags).toBeHidden()
         const draftUrl = page.url()
         const preview = articlePreview(page)
         await expect(preview.locator("article h1")).toHaveText("書きかけの原稿", {timeout:30_000})
@@ -522,6 +579,8 @@ test("all blog settings apply to the current draft, other tabs and generated fil
         await expect(body).toContainText("書きかけの本文")
         await expect(preview.locator("header")).toContainText("変更後のブログ")
         await expect(preview.locator("article")).toContainText("編集中の著者")
+        await tags.fill("近況")
+        await expect(preview.getByRole("link", {name:"#近況"})).toBeVisible()
         await expect(preview.getByRole("link", {name: "連絡先"})).toHaveAttribute("href", "https://example.com/contact")
         await expect(preview.locator('link[rel=stylesheet]').first()).toHaveAttribute("href", "/entries/assets/pologen.css")
         await expect(preview.locator(".prose")).toHaveCSS("outline-style", "solid")

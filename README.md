@@ -142,6 +142,8 @@ tags: Kotlin, Static Site, 日本語
 Article body starts here.
 ```
 
+In the editor, the **タグ** field below the title reads and updates this line. Separate names with commas. The field appears when tags are enabled or the article already has a tag declaration. With tags enabled, the preview shows the tag links below the author.
+
 ### Markdown heading rules
 - The top-of-page title is rendered as an `<h1>` from the first line, so keep in-body headings at `##` (h2) or deeper. In-body `#` headings are intentionally excluded from TOC generation.
 - TOC entries are derived from rendered h2/h3 elements, ignore headings inside code fences, and receive unique anchors when headings repeat. On larger screens the TOC remains visible while the article scrolls.
