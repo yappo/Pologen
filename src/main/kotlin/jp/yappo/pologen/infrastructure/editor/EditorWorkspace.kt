@@ -102,6 +102,21 @@ internal class EditorWorkspace(
     }
 
     fun applySettings(revision: String, source: String): SettingsResult {
+        val nextRevision = configureSite(source, revision)
+        val failure = runCatching { generateSite() }.exceptionOrNull()
+        return SettingsResult(nextRevision, failure?.let { "設定は保存済みです。サイト生成に失敗しました。修正して再試行してください。\n${it.message.orEmpty()}" })
+    }
+
+    fun rebuild() {
+        configureSite(Files.readString(paths.configFile))
+        generateSite()
+    }
+
+    private fun generateSite() {
+        check(build()) { "記事ディレクトリを確認してください" }
+    }
+
+    private fun configureSite(source: String, revisionToReplace: String? = null): String {
         val file = paths.configFile
         val next = configLoader.parse(source, file)
         val nextPaths = SiteBuildPaths.resolve(file, next)
@@ -112,7 +127,7 @@ internal class EditorWorkspace(
         require(outputs.distinct().size == outputs.size && outputs.none { it == file || it.startsWith(storage) || Files.isDirectory(it) }) {
             "出力ファイルの場所が重複しているか、ファイルを書き込めない場所です"
         }
-        if (sha256Hex(file) != revision) throw EditConflict("設定ファイルが更新されています。設定を開き直して変更内容を確認してください。")
+        if (revisionToReplace != null && sha256Hex(file) != revisionToReplace) throw EditConflict("設定ファイルが更新されています。設定を開き直して変更内容を確認してください。")
         val nextRevision = sha256Hex(source)
         if (nextRoot != root) {
             // Drafts from earlier versions predate directory switching.
@@ -126,13 +141,12 @@ internal class EditorWorkspace(
             Files.move(storage, homeStorage, StandardCopyOption.ATOMIC_MOVE)
             storage = homeStorage
         }
-        if (revision != nextRevision) atomicWrite(file, source)
+        if (revisionToReplace != null && revisionToReplace != nextRevision) atomicWrite(file, source)
         settings = next
         paths = nextPaths
         root = nextRoot
         imageCache.clear()
-        val failure = runCatching { check(build()) { "記事ディレクトリを確認してください" } }.exceptionOrNull()
-        return SettingsResult(nextRevision, failure?.let { "設定は保存済みです。サイト生成に失敗しました。修正して再試行してください。\n${it.message.orEmpty()}" })
+        return nextRevision
     }
 
     fun articles(): List<ArticleLink> = Files.walk(root).use { files ->

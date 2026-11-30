@@ -90,6 +90,10 @@ internal class EditorRoutes(private val site: EditorWorkspace) : HttpHandler {
                     }
                     "/api/settings" -> site.settingsDocument()
                     "/api/settings/save" -> site.applySettings(req["revision"].asString, req["source"].asString)
+                    "/api/rebuild" -> {
+                        site.rebuild()
+                        emptyMap<String, String>()
+                    }
                     "/api/list" -> mapOf("title" to site.settings.site.title, "articles" to site.articles(), "drafts" to site.drafts())
                     "/api/open" -> site.open(req.get("article")?.asString)
                     "/api/draft" -> site.read(req["id"].asString)

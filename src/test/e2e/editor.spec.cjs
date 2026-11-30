@@ -371,3 +371,81 @@ test("commits the reviewed files and retries a rejected push from the diff dialo
         fs.rmSync(directory, {recursive:true, force:true})
     }
 })
+
+test("rebuilds from the blog toolbar and shows the generated pages and Git changes", async ({page}) => {
+    test.setTimeout(90_000)
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pologen-rebuild-"))
+    const output = path.join(directory, "htdocs")
+    const post = path.join(output, "post")
+    fs.mkdirSync(post, {recursive:true})
+    const config = path.join(directory, "config.toml")
+    fs.copyFileSync("build/e2e-site/config.toml", config)
+    fs.writeFileSync(path.join(output, "index.html"), "<h1>再生成前</h1>")
+    fs.writeFileSync(path.join(post, "index.md"), "title:\n")
+    fs.writeFileSync(path.join(directory, ".gitignore"), "/.pologen/\n")
+    require("node:child_process").execFileSync("git", ["-C", directory, "init", "-q"])
+    const server = await startEditor(directory)
+    try {
+        await page.goto(server.url)
+        await expect(page.frameLocator("#site").getByRole("heading", {name:"再生成前"})).toBeVisible()
+        await page.getByRole("button", {name:"新しい記事"}).click()
+        await page.getByRole("textbox", {name:"記事タイトル"}).fill("編集中の下書き")
+        await page.getByRole("link", {name:"ブログに戻る"}).click()
+
+        const rebuild = page.getByRole("button", {name:"ブログを再生成", exact:true})
+        const confirmation = page.getByRole("dialog", {name:"ブログを再生成しますか？"})
+        let rebuildRequests = 0
+        page.on("request", req => {
+            if (req.method() === "POST" && new URL(req.url()).pathname === "/api/rebuild") rebuildRequests++
+        })
+        const previousIndex = fs.readFileSync(path.join(output, "index.html"), "utf8")
+        await rebuild.click()
+        await expect(confirmation).toHaveAccessibleDescription(/Responsive fixture.*手元のページと RSS/)
+        const cancel = confirmation.getByRole("button", {name:"キャンセル"})
+        await expect(cancel).toBeFocused()
+        await cancel.click()
+        await expect(rebuild).toBeFocused()
+        await rebuild.click()
+        await page.keyboard.press("Escape")
+        await expect(confirmation).toBeHidden()
+        expect(rebuildRequests).toBe(0)
+        expect(fs.readFileSync(path.join(output, "index.html"), "utf8")).toBe(previousIndex)
+        expect(fs.existsSync(path.join(output, "feed.xml"))).toBe(false)
+
+        await rebuild.click()
+        await confirmation.getByRole("button", {name:"再生成する"}).click()
+        await expect(page.getByRole("alert")).toContainText("ブログを再生成できませんでした")
+        expect(rebuildRequests).toBe(1)
+        await expect(rebuild).toBeEnabled()
+        fs.writeFileSync(path.join(post, "index.md"), "title: 再生成した記事\n\n本文")
+        const settings = fs.readFileSync(config, "utf8").replace('title = "Responsive fixture"', 'title = "手元のブログ"')
+        fs.writeFileSync(config, settings)
+        const modified = fs.statSync(config).mtimeMs
+        await rebuild.click()
+        await clickAndWaitForRender(page, "再生成する", "/api/rebuild")
+        expect(rebuildRequests).toBe(2)
+        await expect(page.getByRole("status")).toHaveText("ブログを再生成しました。")
+        await expect(page).toHaveTitle("手元のブログ · Pologen")
+        await expect(page.frameLocator("#site").getByRole("link", {name:"再生成した記事"}).first()).toBeVisible()
+        const feed = fs.readFileSync(path.join(output, "feed.xml"), "utf8")
+        expect(feed).toContain("再生成した記事")
+        expect(feed).not.toContain("編集中の下書き")
+        expect(fs.readFileSync(config, "utf8")).toBe(settings)
+        expect(fs.statSync(config).mtimeMs).toBe(modified)
+
+        await page.goto(server.url + "?article=post")
+        for (const width of [320, 521, 701, 820, 901, 1280]) {
+            await page.setViewportSize({width, height:800})
+            await expect(rebuild).toBeInViewport()
+            expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+        }
+        await page.getByRole("button", {name:"ブログの差分"}).click()
+        const dialog = page.getByRole("dialog", {name:"ブログの差分"})
+        await dialog.getByText(/^生成ファイル（/).click()
+        await dialog.getByRole("button", {name:/feed\.xml/}).click()
+        await expect(dialog.getByRole("region", {name:"ファイルの差分"})).toContainText("再生成した記事")
+    } finally {
+        await server.stop()
+        fs.rmSync(directory, {recursive:true, force:true})
+    }
+})

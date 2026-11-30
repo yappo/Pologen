@@ -14,8 +14,11 @@
             <span class="brand-mark" aria-hidden="true"></span><span class="wordmark">Pologen</span>
         </a>
         <span id="siteName"></span>
-        <button id="settingsButton" aria-label="ブログ設定" title="ブログ設定" aria-haspopup="dialog" hidden><span aria-hidden="true">⚙︎</span><span class="settings-label">設定</span></button>
-        <button id="diffButton" aria-haspopup="dialog" aria-label="ブログの差分" title="ブログの差分" hidden>差分</button>
+        <div class="blog-tools" role="group" aria-label="ブログの管理">
+            <button id="settingsButton" aria-label="ブログ設定" title="ブログ設定" aria-haspopup="dialog" hidden><span aria-hidden="true">⚙︎</span><span class="settings-label">設定</span></button>
+            <button id="rebuild" type="button" aria-haspopup="dialog" aria-controls="rebuildDialog" title="保存済みの記事からブログを再生成" hidden>ブログを再生成</button>
+            <button id="diffButton" aria-haspopup="dialog" aria-label="ブログの差分" title="ブログの差分" hidden>差分</button>
+        </div>
         <nav id="browse" aria-label="ブログの操作" hidden>
             <button id="articles">記事一覧</button>
             <button id="drafts">下書き</button>
@@ -30,6 +33,7 @@
             <button id="publish" class="primary">記事生成<span aria-hidden="true">→</span></button>
         </nav>
     </header>
+    <p id="rebuildStatus" role="status" hidden></p>
     <p id="error" role="alert" hidden></p>
     <main id="workspace" hidden>
         <section id="paper" aria-label="記事の編集">
@@ -60,6 +64,14 @@
         </section>
     </main>
     <iframe id="site" title="ブログ" sandbox="allow-scripts allow-popups allow-top-navigation-by-user-activation" hidden></iframe>
+    <dialog id="rebuildDialog" aria-labelledby="rebuildTitle" aria-describedby="rebuildDescription">
+        <h2 id="rebuildTitle">ブログを再生成しますか？</h2>
+        <p id="rebuildDescription" class="publish-title">「<span id="rebuildSiteName"></span>」の保存済みの記事から、手元のページと RSS を更新します。</p>
+        <form method="dialog" class="actions">
+            <button type="submit" autofocus>キャンセル</button>
+            <button id="confirmRebuild" type="button" class="primary">再生成する</button>
+        </form>
+    </dialog>
     <dialog id="diffDialog" aria-labelledby="diffTitle">
         <header class="diff-header">
             <div><h2 id="diffTitle">ブログの差分</h2><span id="diffRepository"></span></div>

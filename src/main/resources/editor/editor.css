@@ -38,8 +38,10 @@ button:disabled { opacity: .55; cursor: wait; }
 .masthead {
     display: flex;
     flex: none;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
-    gap: 20px;
+    gap: 0 20px;
     min-height: 64px;
     padding: 8px clamp(16px, 3vw, 44px);
     border-bottom: 1px solid var(--rule);
@@ -55,7 +57,7 @@ button:disabled { opacity: .55; cursor: wait; }
 .brand-mark::after { top: 2px; right: 1px; background: var(--accent); }
 .wordmark { font: bold 27px/1 Georgia, serif; letter-spacing: -.055em; }
 #siteName {
-    min-width: 0; padding-left: 18px; border-left: 1px solid var(--rule); color: var(--muted);
+    flex: 1 1 4em; min-width: 0; padding-left: 18px; border-left: 1px solid var(--rule); color: var(--muted);
     font-size: .83rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .masthead nav, .actions { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
@@ -174,6 +176,7 @@ dialog h2 { margin: 0; font-size: 1.25rem; letter-spacing: -.025em; }
 #publishPath { display: block; color: var(--muted); font-size: .8rem; line-height: 1.6; margin: 8px 0 24px; overflow-wrap: anywhere; }
 .actions { justify-content: end; }
 #error { margin: 0; padding: 10px 24px; background: #fff0e9; color: #863a28; overflow-wrap: anywhere; }
+#rebuildStatus { margin: 0; padding: 8px 24px; border-bottom: 1px solid var(--rule); color: #305744; font-size: .85rem; }
 .library-page { width: min(800px, 100%); margin-inline: auto; padding: clamp(48px, 9vh, 96px) 24px; }
 .library-page header { padding-bottom: 28px; border-bottom: 1px solid var(--rule); }
 .library-page h1 { font: 650 clamp(32px, 4vw, 54px)/1.45 var(--serif); letter-spacing: -.04em; margin: 0; }
@@ -205,7 +208,9 @@ dialog h2 { margin: 0; font-size: 1.25rem; letter-spacing: -.025em; }
     #edit .edit-context, #new span { display: none; }
 }
 
-#settingsButton { margin-left: auto; flex: none; gap: 5px; }
+.blog-tools { margin-left: auto; display: flex; flex: none; align-items: center; gap: 4px; }
+#rebuild { border-color: var(--rule); }
+#settingsButton { flex: none; gap: 5px; }
 #settingsButton > :first-child { font-size: 1.15rem; line-height: 1; }
 .masthead nav { margin-left: 0; }
 #settingsDialog { width: min(800px, calc(100% - 32px)); padding: 0; max-height: 90dvh; }

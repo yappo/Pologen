@@ -299,6 +299,31 @@ async function main() {
     $("browse").hidden = false
     const frame = $<HTMLIFrameElement>("site")
     frame.hidden = false
+    const rebuild = $<HTMLButtonElement>("rebuild")
+    const rebuildDialog = $<HTMLDialogElement>("rebuildDialog")
+    const rebuildStatus = $("rebuildStatus")
+    rebuild.hidden = false
+    rebuild.onclick = () => {
+        $("rebuildSiteName").textContent = $("siteName").textContent
+        rebuildDialog.showModal()
+    }
+    $("confirmRebuild").onclick = () => run(async () => {
+        rebuildDialog.close()
+        rebuild.disabled = true
+        rebuild.textContent = "再生成中…"
+        rebuildStatus.hidden = true
+        try {
+            await api("rebuild")
+        } catch (error) {
+            throw new Error("ブログを再生成できませんでした。" + error.message)
+        } finally {
+            rebuild.disabled = false
+            rebuild.textContent = "ブログを再生成"
+        }
+        rebuildStatus.textContent = "ブログを再生成しました。"
+        rebuildStatus.hidden = false
+        await refreshSite()
+    })
     $("new").onclick = () => run(() => openArticle())
     $("edit").onclick = () => run(() => openArticle(article))
     const drawer = $<HTMLDialogElement>("drawer")
