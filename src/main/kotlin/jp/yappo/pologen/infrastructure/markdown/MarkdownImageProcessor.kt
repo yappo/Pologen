@@ -4,37 +4,34 @@ import jp.yappo.pologen.domain.config.ImagesConfig
 import jp.yappo.pologen.domain.config.EntryImageMeta
 import jp.yappo.pologen.domain.support.sha256Hex
 import jp.yappo.pologen.infrastructure.image.generateResizedImages
-import org.apache.commons.text.StringEscapeUtils
 import java.io.File
+import java.net.URI
 import java.nio.file.Path
-import java.util.UUID
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.relativeTo
 
-class MarkdownImageProcessor {
+class MarkdownImageProcessor(private val renderer: MarkdownRenderer = MarkdownRenderer()) {
     fun process(
         markdown: String,
         entryDir: Path,
         config: ImagesConfig,
         previousImages: List<EntryImageMeta> = emptyList(),
         findSource: (String) -> Path? = { entryDir.resolve(it).normalize() },
-    ): ProcessedMarkdown {
-        val replacements = mutableMapOf<String, String>()
-        val images = mutableListOf<EntryImageMeta>()
+    ): RenderedMarkdown {
         val configSha256 = sha256Hex(
             "$IMAGE_OUTPUT_FORMAT_VERSION:${config.thumbWidth}:${config.fullMaxWidth}:${config.scaleMethod}:${config.jpegQuality}"
         )
-        val updated = IMAGE_REGEX.replace(markdown) { matchResult ->
-            val altText = matchResult.groupValues.getOrNull(1)?.trim().orEmpty()
-            val relativeSource = matchResult.groupValues.getOrNull(2)?.trim().orEmpty()
-            if (relativeSource.isBlank()) {
-                return@replace matchResult.value
-            }
+        return renderer.render(markdown) { src ->
+            val url = runCatching { URI(src) }.getOrNull() ?: return@render null
+            val relativeSource = url.path
+            if (url.isAbsolute || url.rawAuthority != null || relativeSource.isNullOrBlank() ||
+                relativeSource.startsWith('/') || '\u0000' in relativeSource
+            ) return@render null
 
             val sourcePath = findSource(relativeSource)
             if (sourcePath == null || !sourcePath.isRegularFile()) {
                 println("Image not found, skipping: $sourcePath")
-                return@replace matchResult.value
+                return@render null
             }
 
             val originalName = sourcePath.fileName.toString()
@@ -65,47 +62,21 @@ class MarkdownImageProcessor {
                     )
                 } catch (e: Exception) {
                     println("Failed to resize image $sourcePath: ${e.message}")
-                    return@replace matchResult.value
+                    return@render null
                 }
             }
 
-            val imageMeta = EntryImageMeta(
+            EntryImageMeta(
                 sourcePath = sourcePathText,
                 sourceSha256 = sourceSha256,
                 fullPath = destFull.relativeTo(entryDir).toString().replace(File.separatorChar, '/'),
                 thumbPath = destThumb.relativeTo(entryDir).toString().replace(File.separatorChar, '/'),
                 configSha256 = configSha256,
             )
-            images += imageMeta
-
-            val placeholder = UUID.randomUUID().toString()
-            replacements[placeholder] = imageSnippet(
-                fullPath = imageMeta.fullPath,
-                thumbPath = imageMeta.thumbPath,
-                altText = altText,
-            )
-            placeholder
         }
-        return ProcessedMarkdown(updated, replacements, images)
-    }
-
-    private fun imageSnippet(fullPath: String, thumbPath: String, altText: String): String {
-        val escapedAlt = StringEscapeUtils.escapeHtml4(altText)
-        return """
-            <button type="button" class="pologen-image-thumb block" data-full-src="./$fullPath" data-alt="$escapedAlt">
-                <img src="./$thumbPath" alt="$escapedAlt" loading="lazy" class="max-w-full h-auto rounded-xl shadow-md my-4"/>
-            </button>
-        """.trimIndent()
     }
 
     private companion object {
         const val IMAGE_OUTPUT_FORMAT_VERSION = 2
-        val IMAGE_REGEX = Regex("""!\[([^\]]*)]\(([^)]+)\)""")
     }
 }
-
-data class ProcessedMarkdown(
-    val markdown: String,
-    val replacements: Map<String, String>,
-    val images: List<EntryImageMeta>,
-)

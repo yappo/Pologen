@@ -217,6 +217,93 @@ test("write, resume, preview and apply an article from the local blog", async ({
     }
 })
 
+test("Markdown image captions sit below the image in the preview and generated article", async ({page}) => {
+    test.setTimeout(90_000)
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pologen-captions-"))
+    const post = path.join(directory, "htdocs/photo")
+    fs.mkdirSync(post, {recursive:true})
+    fs.copyFileSync("build/e2e-site/config.toml", path.join(directory, "config.toml"))
+    const png = await page.evaluate(() => {
+        const canvas = document.createElement("canvas")
+        canvas.width = 480
+        canvas.height = 180
+        canvas.getContext("2d").fillRect(0, 0, canvas.width, canvas.height)
+        return canvas.toDataURL().split(",")[1]
+    })
+    const photo = Buffer.from(png, "base64")
+    fs.writeFileSync(path.join(post, "sample.png"), photo)
+    const caption = "実機の起動画面。電源を入れてから最初のプロンプトが表示されたところ。"
+    const remote = "https://images.example.test/screen.png"
+    await page.route(remote, route => route.fulfill({contentType:"image/png", body:photo}))
+    fs.writeFileSync(path.join(post, "index.md"), [
+        "title: 写真付きの記事", "本文",
+        `![${caption}](sample.png)\n発表中の写真に続く本文。`,
+        "![](sample.png)\n懇親会の写真に続く本文。",
+        `![外部の写真](${remote})`,
+        '本文の続き\n<div style="max-width: 320px">\n![](sample.png)\n</div>',
+        '<div style="max-width: 200px">\n![sas](sample.png)\n </div>\n写真の続き',
+    ].join("\n\n"))
+    const server = await startEditor(directory)
+    try {
+        await page.goto(server.url + "?article=photo")
+        await clickAndWaitForRender(page, "この記事を編集", "/preview/")
+        const preview = articlePreview(page)
+        async function expectCaptions(frame) {
+            const captions = frame.locator(".prose figcaption")
+            await expect(captions).toHaveText([caption, "外部の写真", "sas"])
+            for (const text of ["発表中の写真に続く本文。", "懇親会の写真に続く本文。"]) {
+                const prose = frame.locator(".prose").getByText(text, {exact:true})
+                await expect(prose).toBeVisible()
+                const above = prose.locator("xpath=preceding-sibling::*[1]")
+                const image = above.locator("img")
+                await image.scrollIntoViewIfNeeded()
+                await expect.poll(() => image.evaluate(el => el.naturalWidth)).toBe(480)
+                const bottom = await above.boundingBox()
+                expect((await prose.boundingBox()).y).toBeGreaterThanOrEqual(bottom.y + bottom.height - 0.5)
+            }
+            for (const [width, alt] of [[320, ""], [200, "sas"]]) {
+                const wrapper = frame.locator(`.prose div[style="max-width: ${width}px"]`)
+                const image = wrapper.locator("button.pologen-image-thumb img")
+                await expect(image).toHaveAttribute("alt", alt)
+                await image.scrollIntoViewIfNeeded()
+                await expect.poll(() => image.evaluate(el => el.naturalWidth)).toBe(480)
+                const expectedWidth = await wrapper.evaluate(el => el.clientWidth)
+                expect(Math.round((await image.boundingBox()).width)).toBe(expectedWidth)
+                expect(expectedWidth).toBeLessThanOrEqual(width)
+                await expect(wrapper).not.toContainText("](sample.png)")
+            }
+            await expect(frame.getByRole("img", {name:"外部の写真"})).toHaveAttribute("src", remote)
+            return captions.first().evaluate(el => {
+                const image = el.parentElement.querySelector("img").getBoundingClientRect()
+                const box = el.getBoundingClientRect(), style = getComputedStyle(el)
+                return {
+                    belowImage: box.top >= image.bottom && box.top - image.bottom <= 12,
+                    visibleRule: parseFloat(style.borderInlineStartWidth) > 0,
+                    smallerType: parseFloat(style.fontSize) < parseFloat(getComputedStyle(el.closest(".prose")).fontSize),
+                    wraps: box.height > parseFloat(style.lineHeight) * 1.5,
+                    fits: box.right <= innerWidth && el.scrollWidth <= el.clientWidth,
+                }
+            })
+        }
+        const appearance = {belowImage:true, visibleRule:true, smallerType:true, fits:true}
+        expect(await expectCaptions(preview)).toMatchObject(appearance)
+        await page.setViewportSize({width:375, height:800})
+        expect(await expectCaptions(preview)).toMatchObject({...appearance, wraps:true})
+        await page.getByRole("button", {name:"記事生成", exact:true}).click()
+        await clickAndWaitForRender(page, "生成する", "/api/publish")
+        const published = page.frameLocator("#site")
+        expect(await expectCaptions(published)).toMatchObject({...appearance, wraps:true})
+        await published.getByRole("button", {name:caption}).click()
+        const fullImage = published.locator("#pologen-image-overlay-img")
+        await expect(fullImage).toHaveAttribute("src", "/photo/sample-full.png")
+        await expect(published.locator("#pologen-image-overlay")).toBeVisible()
+        await expect.poll(() => fullImage.evaluate(img => img.naturalWidth)).toBe(480)
+    } finally {
+        await server.stop()
+        fs.rmSync(directory, {recursive:true, force:true})
+    }
+})
+
 test("editing Markdown keeps both panes at their own scroll position", async ({page}) => {
     test.setTimeout(90_000)
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pologen-preview-scroll-"))

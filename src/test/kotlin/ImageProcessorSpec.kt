@@ -7,6 +7,7 @@ import jp.yappo.pologen.domain.config.EntryImageMeta
 import jp.yappo.pologen.domain.config.ImagesConfig
 import jp.yappo.pologen.domain.support.sha256Hex
 import jp.yappo.pologen.infrastructure.markdown.MarkdownImageProcessor
+import org.jsoup.Jsoup
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.nio.file.Files
@@ -140,7 +141,7 @@ class ImageProcessorSpec : FunSpec({
             ImagesConfig(),
         )
 
-        result.markdown shouldBe markdown
+        Jsoup.parseBodyFragment(result.html).selectFirst("figure img")?.attr("src") shouldBe "sample.webp"
         result.images.shouldBeEmpty()
         dir.resolve("sample-full.webp").exists() shouldBe false
         dir.resolve("sample-thumb.webp").exists() shouldBe false

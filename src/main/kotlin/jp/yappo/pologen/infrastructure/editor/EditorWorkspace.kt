@@ -11,7 +11,6 @@ import jp.yappo.pologen.domain.support.sha256Hex
 import jp.yappo.pologen.domain.support.stripHtml
 import jp.yappo.pologen.infrastructure.markdown.EntryMetaStore
 import jp.yappo.pologen.infrastructure.markdown.MarkdownImageProcessor
-import jp.yappo.pologen.infrastructure.markdown.MarkdownRenderer
 import jp.yappo.pologen.infrastructure.rendering.SiteRenderer
 import jp.yappo.pologen.infrastructure.markdown.ArticleSource
 import jp.yappo.pologen.domain.support.convertToRssDateTimeFormat
@@ -233,12 +232,11 @@ internal class EditorWorkspace(
         val article = ArticleSource.parse(draft.source.lines())
         val body = article.body
         val output = Files.createDirectories(folder(id).resolve("preview"))
-        val images = MarkdownImageProcessor().process(body, output, settings.images, imageCache[id].orEmpty()) {
+        val rendered = MarkdownImageProcessor().process(body, output, settings.images, imageCache[id].orEmpty()) {
             runCatching { imageSource(draft, it) }.getOrNull()
         }
-        imageCache[id] = images.images
-        val rendered = MarkdownRenderer().render(images.markdown)
-        val html = images.replacements.entries.fold(rendered.html) { text, (key, value) -> text.replace(key, value) }
+        imageCache[id] = rendered.images
+        val html = rendered.html
         val originalRoot = draft.sourceRoot?.let(Path::of) ?: root
         val date = draft.article?.let { EntryMetaStore().read(inside(originalRoot, it).resolve("meta.toml"))?.publishDate } ?: currentDateTimeInJST()
         val location = draft.article ?: draft.destination

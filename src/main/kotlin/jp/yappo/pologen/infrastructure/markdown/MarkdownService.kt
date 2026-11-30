@@ -23,7 +23,6 @@ import kotlin.io.path.isRegularFile
 
 class MarkdownService(
     private val imageProcessor: MarkdownImageProcessor = MarkdownImageProcessor(),
-    private val markdownRenderer: MarkdownRenderer = MarkdownRenderer(),
     private val metaStore: EntryMetaStore = EntryMetaStore(),
     private val ogpImageService: OgpImageService = OgpImageService(),
 ) : EntrySource {
@@ -41,6 +40,8 @@ class MarkdownService(
         val renderConfigSha256 = sha256Hex(
             "$ENTRY_CACHE_VERSION|${templateFingerprint(conf, configBaseDir)}|${configBaseDir.toAbsolutePath().normalize()}|$renderConfiguration"
         )
+        // Only articles containing Markdown images need new HTML for captions.
+        val imageRenderConfigSha256 = sha256Hex("$renderConfigSha256|image-captions-v2")
         // Custom templates can still embed model.recentEntries in their HTML.
         val recentDigest = if (customTemplate) {
             sha256Hex(drafts.take(conf.sidebar.recentEntryCount).joinToString("\u0000") { it.navigationData() })
@@ -54,10 +55,11 @@ class MarkdownService(
                     if (customTemplate) append('\u0000').append(entry.sourceSha256) // Custom templates also receive the summary.
                 }
             })
-            if (canReuse(draft, conf, renderConfigSha256, navigationSha256)) {
+            val fingerprint = if (draft.markdown.contains("![")) imageRenderConfigSha256 else renderConfigSha256
+            if (canReuse(draft, conf, fingerprint, navigationSha256)) {
                 reuseEntry(draft, conf)
             } else {
-                loadMarkdown(conf, draft, configBaseDir, renderConfigSha256, navigationSha256)
+                loadMarkdown(conf, draft, configBaseDir, fingerprint, navigationSha256)
             }
         }
     }
@@ -165,16 +167,13 @@ class MarkdownService(
         renderConfigSha256: String,
         navigationSha256: String,
     ): Entry {
-        val processedMarkdown = imageProcessor.process(
+        val renderedMarkdown = imageProcessor.process(
             draft.markdown,
             draft.filePath.parent,
             conf.images,
             draft.existingMeta?.images.orEmpty(),
         )
-        val renderedMarkdown = markdownRenderer.render(processedMarkdown.markdown)
-        val html = processedMarkdown.replacements.entries.fold(renderedMarkdown.html) { acc, (placeholder, snippet) ->
-            acc.replace(placeholder, snippet)
-        }
+        val html = renderedMarkdown.html
         val body = stripHtml(html)
         val indexSummary = if (body.length > 140) body.take(140) + "..." else body
         val metaState = metaStore.synchronize(
@@ -187,7 +186,7 @@ class MarkdownService(
             sourceSha256 = draft.sourceSha256,
             renderConfigSha256 = renderConfigSha256,
             navigationSha256 = navigationSha256,
-            images = processedMarkdown.images,
+            images = renderedMarkdown.images,
             tags = draft.tags,
             initialPublishDate = draft.publishDate,
             existingMeta = draft.existingMeta,
@@ -207,7 +206,7 @@ class MarkdownService(
             title = draft.title,
             publishDate = rssDate(metaState.meta.publishDate, GMT),
             publishDateLocal = rssDate(metaState.meta.publishDate, JST),
-            markdown = processedMarkdown.markdown,
+            markdown = draft.markdown,
             html = html,
             body = body,
             ogpImageUrl = ogpMetadata.imageUrl,
