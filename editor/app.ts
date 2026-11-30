@@ -108,7 +108,15 @@ function flush() {
     return work
 }
 function refreshPreview() {
-    if (!proof.hidden) proof.src = contentOrigin + "/preview/" + draft.id + "/?r=" + draft.revision
+    if (proof.hidden) return
+    if (!proof.hasAttribute("src")) proof.src = contentOrigin + "/preview-shell?draft=" + encodeURIComponent(draft.id)
+    else proof.contentWindow?.postMessage({type: "render", revision: draft.revision}, contentOrigin)
+}
+window.addEventListener("message", event => {
+    if (event.source === proof.contentWindow && event.origin === contentOrigin && event.data === "preview-ready") refreshPreview()
+})
+function cancelPendingPreview() {
+    if (proof.hasAttribute("src")) proof.contentWindow?.postMessage({type: "cancel"}, contentOrigin)
 }
 function changed(changes?: ChangeSet) {
     if (changes) {
@@ -122,6 +130,7 @@ function changed(changes?: ChangeSet) {
     setStatus("保存中…")
     clearTimeout(timer)
     clearTimeout(previewTimer)
+    cancelPendingPreview()
     timer = setTimeout(() => run(async () => {
         await flush()
         if (!dirty) previewTimer = setTimeout(refreshPreview, 200)
@@ -193,6 +202,7 @@ function startWriting() {
     })
     let outlineBeforePreview = outline.open
     function setPreview(visible: boolean) {
+        if (!visible) cancelPendingPreview()
         if (visible) outlineBeforePreview = outline.open
         proof.hidden = $("proofPane").hidden = !visible
         outline.open = !visible && outlineBeforePreview && wide.matches

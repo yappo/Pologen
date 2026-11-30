@@ -4,7 +4,9 @@ import com.google.gson.JsonObject
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import com.sun.net.httpserver.HttpHandler
+import jp.yappo.pologen.domain.support.sha256Hex
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Comment
 import org.jsoup.nodes.Document
 import java.net.InetSocketAddress
 import java.net.URI
@@ -146,7 +148,15 @@ internal class EditorRoutes(
         require(http.requestMethod == "GET")
         val path = http.requestURI.path
         when {
-            path in setOf("/editor.css", "/preview-scroll.js") -> http.resource("editor$path", mime(path))
+            path in setOf("/editor.css", "/preview.js") -> http.resource("editor$path", mime(path))
+            path == "/preview-shell" -> http.page("""
+                <!doctype html><html lang="ja"><head><meta charset="UTF-8"><title>記事プレビュー</title>
+                <style>
+                html,body { margin:0; height:100%; overflow:hidden; }
+                iframe { position:absolute; inset:0; width:100%; height:100%; border:0; background:white; }
+                iframe[inert] { opacity:0; pointer-events:none; }
+                </style></head><body><script src="/preview.js" data-editor-origin="$editorOrigin"></script></body></html>
+            """.trimIndent())
             path == "/view" -> {
                 val post = http.optionalQuery("article")
                 val page = if (post == null) site.paths.indexHtml else inside(site.root, Path.of(post).resolve("index.html").toString())
@@ -161,8 +171,8 @@ internal class EditorRoutes(
                     val preview = Jsoup.parse(site.preview(id))
                     preview.outputSettings().prettyPrint(false)
                     attachLocalFeed(preview, preview = true)
-                    preview.body().appendElement("script").attr("src", "/preview-scroll.js")
-                    http.page(preview.outerHtml())
+                    markPreviewScrollAnchors(preview)
+                    http.page(preview.outerHtml(), nestedPreview = true)
                 } else http.asset(site.previewAsset(id, rest) ?: throw NoSuchFileException(rest))
             }
             path in bundledAssets -> http.resource(path.drop(1), mime(path))
@@ -227,6 +237,22 @@ internal class EditorRoutes(
         return doc.outerHtml()
     }
 
+    private fun markPreviewScrollAnchors(doc: Document) {
+        // Identify unchanged blocks before images and third-party widgets modify the rendered DOM.
+        val occurrences = mutableMapOf<String, Int>()
+        for (block in doc.select("h1,h2,h3,h4,h5,h6,p,li,pre,blockquote,figure,img,iframe,tr,footer")) {
+            val fingerprint = sha256Hex(block.outerHtml()).take(24)
+            val occurrence = occurrences.merge(fingerprint, 1, Int::plus)
+            val key = "$fingerprint-$occurrence"
+            block.attr("data-pologen-scroll-anchor", key)
+            if (block.hasClass("twitter-tweet") && block.tagName() == "blockquote") {
+                // The widget replaces its source element. Comments preserve its bounds without affecting layout.
+                block.before(Comment("pologen-widget-start:$key"))
+                block.after(Comment("pologen-widget-end:$key"))
+            }
+        }
+    }
+
     private fun attachLocalFeed(doc: Document, preview: Boolean) {
         val list = doc.selectFirst("[data-recent-posts]") ?: return
         // Sandboxed editor frames cannot fetch the feed from the published origin.
@@ -251,8 +277,9 @@ internal class EditorRoutes(
         require(it.size <= limit) { "ファイルが大きすぎます" }
     }
 
-    private fun HttpExchange.page(html: String) {
-        responseHeaders.set("Content-Security-Policy", "sandbox allow-scripts allow-same-origin allow-popups allow-top-navigation-by-user-activation; frame-ancestors $editorOrigin; form-action 'none'")
+    private fun HttpExchange.page(html: String, nestedPreview: Boolean = false) {
+        val ancestors = if (nestedPreview) "$editorOrigin 'self'" else editorOrigin
+        responseHeaders.set("Content-Security-Policy", "sandbox allow-scripts allow-same-origin allow-popups allow-top-navigation-by-user-activation; frame-ancestors $ancestors; form-action 'none'")
         text(html, "text/html")
     }
 

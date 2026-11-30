@@ -31,6 +31,10 @@ async function clickAndWaitForRender(page, buttonName, pathPrefix) {
     if (!response.ok()) throw new Error(`Rendering ${response.url()} returned ${response.status()}: ${await response.text()}`)
 }
 
+function articlePreview(page) {
+    return page.frameLocator("#proof").frameLocator("iframe[data-displayed]")
+}
+
 async function expectArticlePalette(frame) {
     await expect(frame.locator("body")).toHaveCSS("background-color", "rgb(2, 6, 23)")
     await expect(frame.locator(".prose p").first()).toHaveCSS("color", "rgb(209, 213, 219)")
@@ -73,7 +77,7 @@ test("write, resume, preview and apply an article from the local blog", async ({
         await page.getByRole("button", { name: "見出し", exact: true }).click()
         await expect(body).toBeFocused()
         await clickAndWaitForRender(page, "プレビュー", "/preview/")
-        const proof = page.frameLocator("#proof")
+        const proof = articlePreview(page)
         await expect(proof.getByRole("heading", { name: longTitle })).toBeVisible()
         expect(await title.evaluate(el =>
             el.clientHeight > parseFloat(getComputedStyle(el).lineHeight) * 1.5 &&
@@ -156,7 +160,7 @@ test("write, resume, preview and apply an article from the local blog", async ({
         await page.getByRole("button", { name: "この記事を編集" }).click()
         await title.fill("破棄する編集")
         await clickAndWaitForRender(page, "プレビュー", "/preview/")
-        await expect(page.frameLocator("#proof").locator("[data-recent-posts] [aria-current=page]")).toHaveText("破棄する編集")
+        await expect(articlePreview(page).locator("[data-recent-posts] [aria-current=page]")).toHaveText("破棄する編集")
         await page.getByRole("link", { name: "ブログに戻る" }).click()
         await page.getByRole("button", { name: "下書き", exact: true }).click()
         const drawer = page.getByRole("dialog", { name: "下書き", exact: true })
@@ -182,17 +186,21 @@ test("editing Markdown keeps both panes at their own scroll position", async ({p
     fs.mkdirSync(post, {recursive:true})
     fs.copyFileSync("build/e2e-site/config.toml", path.join(directory, "config.toml"))
     const paragraphs = Array.from({length:160}, (_, i) => "原稿の段落 " + i)
-    fs.writeFileSync(path.join(post, "index.md"), ["title: 長い記事", ...paragraphs, '<div id="embed"></div>'].join("\n\n"))
+    paragraphs.splice(38, 0, '<iframe title="本文中の埋め込み" style="height:180px"></iframe>')
+    const image = '<img src="/preview-gate.svg" alt="" width="20" height="20" style="position:fixed;bottom:0">'
+    fs.writeFileSync(path.join(post, "index.md"), ["title: 長い記事", ...paragraphs, '<div id="embed">' + image + '</div>'].join("\n\n"))
+    fs.writeFileSync(path.join(directory, "htdocs/preview-gate.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>')
     const server = await startEditor(directory)
     try {
         await page.goto(server.url + "?article=long")
         await page.getByRole("button", {name:"この記事を編集"}).click()
         await clickAndWaitForRender(page, "プレビュー", "/preview/")
-        const preview = page.frameLocator("#proof")
+        const preview = articlePreview(page)
         await expect(preview.getByText("原稿の段落 159", {exact:true})).toBeAttached()
         const paper = page.locator("#paper")
         await paper.evaluate(el => el.scrollTop = 950)
-        await paper.click({position:{x:110, y:240}})
+        await page.getByText("原稿の段落 16", {exact:true}).and(page.locator(".cm-line")).click()
+        await page.keyboard.press("End")
         await expect(page.getByRole("textbox", {name:"記事本文"})).toBeFocused()
         const editorY = await paper.evaluate(el => el.scrollTop)
         expect(editorY).toBeGreaterThan(0)
@@ -218,6 +226,59 @@ test("editing Markdown keeps both panes at their own scroll position", async ({p
         expect(await embed.evaluate(() => document.scrollingElement.scrollHeight - innerHeight)).toBeLessThan(nearBottom)
         await embed.evaluate(expand)
         await expect.poll(() => embed.evaluate(() => window.scrollY)).toBe(nearBottom)
+
+        // After every save the embedded card above the reader starts small and then expands.
+        // The same paragraph should stay in view both before and after the card is ready.
+        const card = preview.getByTitle("本文中の埋め込み")
+        const expandCard = () => card.evaluate(el => { el.style.height = "700px" })
+        const paragraph = preview.getByText("原稿の段落 80", {exact:true})
+        const paragraphTop = () => paragraph.evaluate(el => Math.round(el.getBoundingClientRect().top))
+        await expandCard()
+        await paragraph.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top - 120))
+        const readingPosition = await paragraphTop()
+        for (const marker of ["追記E", "追記F", "追記G"]) {
+            await page.keyboard.insertText(marker)
+            await expect(preview.locator("article p").filter({hasText:marker})).toBeAttached()
+            await expect.poll(paragraphTop).toBe(readingPosition)
+            await expandCard()
+            await expect.poll(paragraphTop).toBe(readingPosition)
+            expect(await paper.evaluate(el => el.scrollTop)).toBe(editorY)
+        }
+
+        // Hold a visible image in the next revision. Observe the geometry at the instant of
+        // promotion, including a manual scroll and a second edit while the first is pending.
+        const shell = page.frameLocator("#proof")
+        const pending = shell.frameLocator("iframe[inert]")
+        const nextParagraph = "原稿の段落 96"
+        await shell.locator("body").evaluate((body, text) => {
+            window.promotions = []
+            new MutationObserver(() => {
+                const doc = body.querySelector("iframe[data-displayed]").contentDocument
+                const paragraph = [...doc.querySelectorAll("p")].find(p => p.textContent === text)
+                window.promotions.push(Math.round(paragraph.getBoundingClientRect().top))
+            }).observe(body, {subtree:true, attributes:true, attributeFilter:["data-displayed"]})
+        }, nextParagraph)
+        let release
+        const gate = new Promise(resolve => { release = resolve })
+        await page.route("**/preview-gate.svg", async route => { await gate; await route.continue() })
+        try {
+            await page.keyboard.insertText("更新待ち")
+            await expect(pending.locator("article p").filter({hasText:"更新待ち"})).toBeAttached()
+            await expect(shell.locator("iframe[inert]")).toHaveCSS("opacity", "0")
+            await expect(shell.locator("iframe[data-displayed]")).toHaveCSS("opacity", "1")
+            await expect(preview.locator("article p").filter({hasText:"更新待ち"})).toHaveCount(0)
+            expect(await paragraphTop()).toBe(readingPosition)
+            await preview.getByText(nextParagraph, {exact:true}).evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top - 130))
+            await page.keyboard.insertText("最新版")
+            await expect(pending.locator("article p").filter({hasText:"更新待ち最新版"})).toBeAttached()
+            expect(await shell.locator("body").evaluate(() => window.promotions)).toEqual([])
+        } finally {
+            release()
+        }
+        await expect(preview.locator("article p").filter({hasText:"更新待ち最新版"})).toBeAttached()
+        expect(await shell.locator("body").evaluate(() => window.promotions)).toEqual([130])
+        await expect(shell.locator("iframe")).toHaveCount(1)
+        await expect(page.getByRole("textbox", {name:"記事本文"})).toBeFocused()
     } finally {
         await server.stop()
         fs.rmSync(directory, {recursive:true, force:true})
@@ -294,7 +355,7 @@ test("all blog settings apply to the current draft, other tabs and generated fil
         await body.fill("書きかけの本文")
         const draftUrl = page.url()
         await clickAndWaitForRender(page, "プレビュー", "/preview/")
-        const preview = page.frameLocator("#proof")
+        const preview = articlePreview(page)
         await expect(preview.locator("article h1")).toHaveText("書きかけの原稿")
         await page.getByRole("button", { name: "ブログ設定" }).click()
         const dialog = page.getByRole("dialog", { name: "ブログ設定" })
@@ -581,6 +642,7 @@ test("embedded posts render on a separate content origin in the draft and the bl
     const server = await startEditor(directory)
     try {
         // Exercise the widget/frame handshake with a deterministic response from the provider.
+        let announceWidget = true
         await page.route("https://platform.x.com/widgets.js", route => route.fulfill({
             contentType: "application/javascript",
             body: `const quote = document.querySelector("blockquote.twitter-tweet");
@@ -598,7 +660,8 @@ test("embedded posts render on a separate content origin in the draft and the bl
         }))
         await page.route("https://platform.twitter.com/embed/Tweet.html?*", route => route.fulfill({
             contentType: "text/html",
-            body: '<p>Widget ready</p><script>parent.postMessage("ready", new URLSearchParams(location.search).get("parent"))</script>',
+            body: '<p>Widget ready</p>' + (announceWidget
+                ? '<script>parent.postMessage("ready", new URLSearchParams(location.search).get("parent"))</script>' : ''),
         }))
         await page.goto(server.url)
         await page.getByRole("button", {name:"新しい記事"}).click()
@@ -607,8 +670,22 @@ test("embedded posts render on a separate content origin in the draft and the bl
             '<blockquote class="twitter-tweet"><p>投稿本文</p><a href="https://x.com/Yappo/status/2028992900303077546">日付</a></blockquote>\n' +
             '<script async src="https://platform.x.com/widgets.js" charset="utf-8"></script>')
         await clickAndWaitForRender(page, "プレビュー", "/preview/")
-        const preview = page.frameLocator("#proof")
+        const preview = articlePreview(page)
         await expect(preview.frameLocator('iframe[title="X Post"]').getByText("Widget ready")).toBeVisible()
+        // A widget can finish loading its HTML before it has drawn the post.
+        announceWidget = false
+        await page.getByRole("textbox", {name:"記事タイトル"}).fill("埋め込みを編集中")
+        const pending = page.frameLocator("#proof").frameLocator("iframe[inert]")
+        const widgetBody = pending.frameLocator('iframe[title="X Post"]').locator("body")
+        await expect(widgetBody).toHaveText("Widget ready")
+        await pending.locator("body").evaluate(() => new Promise(resolve =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        await expect(preview.locator("h1")).toHaveText("埋め込みの確認")
+        await expect(preview.frameLocator('iframe[title="X Post"]').getByText("Widget ready")).toBeVisible()
+        await widgetBody.evaluate(() => parent.postMessage("ready", new URLSearchParams(location.search).get("parent")))
+        await expect(preview.locator("h1")).toHaveText("埋め込みを編集中")
+        await expect(preview.frameLocator('iframe[title="X Post"]').getByText("Widget ready")).toBeVisible()
+        announceWidget = true
         const origin = await preview.locator("body").evaluate(() => self.origin)
         expect(origin).toBe(new URL(await page.locator("#proof").getAttribute("src")).origin)
         expect(origin).not.toBe(new URL(server.url).origin)
