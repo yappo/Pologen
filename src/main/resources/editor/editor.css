@@ -144,7 +144,22 @@ button:disabled { opacity: .55; cursor: wait; }
     border-top: 1px solid var(--rule); font: .73rem/1.4 ui-monospace, monospace; color: var(--muted);
 }
 iframe { display: block; border: 0; background: white; }
-#proofPane { width: 50%; min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--rule); }
+#proofPane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.split #paper { flex-grow: var(--editor-share, 50); }
+.split #proofPane { flex-grow: calc(100 - var(--editor-share, 50)); }
+#previewDivider {
+    position: relative; flex: 0 0 10px; cursor: col-resize; touch-action: none;
+    background: linear-gradient(to right, transparent calc(50% - .5px), var(--rule) 0 calc(50% + .5px), transparent 0);
+}
+#previewDivider::after {
+    content: ""; position: absolute; inset: 50% 0 auto; margin: -15px auto 0;
+    width: 3px; height: 30px; background: #aaa69d; border-radius: 2px;
+}
+#previewDivider:is(:hover, :focus-visible), .resizing #previewDivider { background: #f5e9e1; }
+#previewDivider:is(:hover, :focus-visible)::after, .resizing #previewDivider::after { background: var(--accent); }
+#workspace:not(.split) #previewDivider { display: none; }
+#workspace.resizing { user-select: none; cursor: col-resize; }
+#workspace.resizing #proof { pointer-events: none; }
 .proof-heading {
     display: flex; align-items: center; gap: 9px; height: 37px; flex: none;
     padding-inline: 18px; background: #f1efe9; color: #525148; font-size: .75rem;
@@ -199,8 +214,7 @@ dialog h2 { margin: 0; font-size: 1.25rem; letter-spacing: -.025em; }
     .writing-layout { padding: 22px 20px 32px; }
     .title-field { margin: 12px 0 20px; padding-bottom: 19px; }
     .paper-footer { padding-inline: 20px; }
-    .split #paper { display: none; }
-    .split #proofPane { width: 100%; border-left: 0; }
+    .split #paper, #previewDivider { display: none; }
     .preview-toggle[aria-pressed="true"] .preview-label { display: none; }
     .preview-toggle[aria-pressed="true"] .back-label { display: inline; }
 }

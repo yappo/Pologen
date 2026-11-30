@@ -118,6 +118,42 @@ window.addEventListener("message", event => {
 function cancelPendingPreview() {
     if (proof.hasAttribute("src")) proof.contentWindow?.postMessage({type: "cancel"}, contentOrigin)
 }
+
+function setupPreviewDivider(workspace: HTMLElement) {
+    const divider = $("previewDivider")
+    const min = Number(divider.getAttribute("aria-valuemin"))
+    const max = Number(divider.getAttribute("aria-valuemax"))
+    let grabOffset = 0
+    function setShare(percent: number) {
+        const share = Math.min(max, Math.max(min, percent))
+        workspace.style.setProperty("--editor-share", String(share))
+        divider.setAttribute("aria-valuenow", String(Math.round(share)))
+    }
+    divider.onpointerdown = event => {
+        if (!event.isPrimary || event.button !== 0) return
+        grabOffset = event.clientX - divider.getBoundingClientRect().left
+        divider.setPointerCapture(event.pointerId)
+        workspace.classList.add("resizing")
+    }
+    divider.onpointermove = event => {
+        if (!divider.hasPointerCapture(event.pointerId)) return
+        const bounds = workspace.getBoundingClientRect()
+        setShare(100 * (event.clientX - bounds.left - grabOffset) / (bounds.width - divider.offsetWidth))
+    }
+    divider.onlostpointercapture = () => workspace.classList.remove("resizing")
+    divider.onkeydown = event => {
+        const share = Number(divider.getAttribute("aria-valuenow"))
+        switch (event.key) {
+            case "ArrowLeft": setShare(share - 1); break
+            case "ArrowRight": setShare(share + 1); break
+            case "Home": setShare(min); break
+            case "End": setShare(max); break
+            default: return
+        }
+        event.preventDefault()
+    }
+}
+
 function changed(changes?: ChangeSet) {
     if (changes) {
         for (const [key, pos] of imagePositions) imagePositions.set(key, changes.mapPos(pos, 1))
@@ -162,7 +198,8 @@ function startWriting() {
     hadSeparator = !!match[2]
     lineEnding = match[2] || "\n"
     initialBody = draft.source.slice(match[0].length)
-    $("workspace").hidden = $("writing").hidden = false
+    const workspace = $("workspace")
+    workspace.hidden = $("writing").hidden = false
     $("documentKind").textContent = draft.article == null ? "新規の下書き" : "記事の編集"
     if (draft.article != null) {
         $("articlePath").hidden = false
@@ -194,7 +231,6 @@ function startWriting() {
         changed()
     })
     setStatus("保存済み")
-    editor.focus()
     window.addEventListener("beforeunload", e => { if (dirty || imagePositions.size) { e.preventDefault(); e.returnValue = "" } })
     document.querySelector(".brand").addEventListener("click", e => {
         e.preventDefault()
@@ -206,13 +242,17 @@ function startWriting() {
         if (visible) outlineBeforePreview = outline.open
         proof.hidden = $("proofPane").hidden = !visible
         outline.open = !visible && outlineBeforePreview && wide.matches
-        $("workspace").classList.toggle("split", visible)
+        workspace.classList.toggle("split", visible)
         $("preview").setAttribute("aria-pressed", String(visible))
     }
     $("preview").onclick = () => run(async () => {
         setPreview(proof.hidden)
         if (!proof.hidden) { await flush(); refreshPreview() }
     })
+    setupPreviewDivider(workspace)
+    setPreview(true)
+    refreshPreview()
+    if ($("paper").getClientRects().length) editor.focus()
     const destination = $<HTMLDialogElement>("destination")
     const pathFields = $<HTMLFieldSetElement>("newArticlePath")
     const fixedPath = () => draft.article ?? draft.destination

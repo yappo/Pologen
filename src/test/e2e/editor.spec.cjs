@@ -65,7 +65,9 @@ test("write, resume, preview and apply an article from the local blog", async ({
         await page.goto(url + "?article=older")
         await additionalCss
         await expectArticlePalette(page.frameLocator("#site"))
-        await page.getByRole("button", { name: "新しい記事" }).click()
+        await clickAndWaitForRender(page, "新しい記事", "/preview/")
+        const proof = articlePreview(page)
+        await expect(proof.locator("article h1")).toHaveText("無題")
         const body = page.getByRole("textbox", { name: "記事本文" })
         const title = page.getByRole("textbox", { name: "記事タイトル" })
         const longTitle = "左右に並べても最後まで読める長い日本語の記事タイトル"
@@ -74,10 +76,10 @@ test("write, resume, preview and apply an article from the local blog", async ({
         await expect(page.getByRole("status")).toHaveText("保存済み")
         await page.reload()
         await expect(body).toContainText("本文")
+        await expect(page.getByRole("button", {name:"プレビュー"})).toHaveAttribute("aria-pressed", "true")
+        await page.locator("#outline summary").click()
         await page.getByRole("button", { name: "見出し", exact: true }).click()
         await expect(body).toBeFocused()
-        await clickAndWaitForRender(page, "プレビュー", "/preview/")
-        const proof = articlePreview(page)
         await expect(proof.getByRole("heading", { name: longTitle })).toBeVisible()
         expect(await title.evaluate(el =>
             el.clientHeight > parseFloat(getComputedStyle(el).lineHeight) * 1.5 &&
@@ -85,8 +87,42 @@ test("write, resume, preview and apply an article from the local blog", async ({
         )).toBe(true)
         await expect(proof.locator("strong")).toHaveText("本文")
         await expectArticlePalette(proof)
+        await test.step("drag the divider across either pane and retain the split when reopened", async () => {
+            const divider = page.getByRole("separator", {name:"編集エリアの幅"})
+            const paper = page.locator("#paper")
+            const pane = page.locator("#proofPane")
+            const previewToggle = page.getByRole("button", {name:"プレビュー", exact:true})
+            const percent = async () => {
+                const left = await paper.boundingBox(), right = await pane.boundingBox()
+                return Math.round(100 * left.width / (left.width + right.width))
+            }
+            async function dragTo(fraction) {
+                const handle = await divider.boundingBox(), area = await page.locator("#workspace").boundingBox()
+                const y = handle.y + handle.height / 2
+                await page.mouse.move(handle.x + handle.width / 2, y)
+                await page.mouse.down()
+                await page.mouse.move(area.x + (area.width - handle.width) * fraction + handle.width / 2, y, {steps:6})
+                await page.mouse.up()
+            }
+            expect(await percent()).toBe(50)
+            const article = await proof.locator("article").elementHandle()
+            await dragTo(.66)
+            expect(await percent()).toBe(66)
+            await dragTo(.12)
+            expect(await percent()).toBe(25)
+            expect(await article.evaluate(el => el.isConnected)).toBe(true)
+            await divider.focus()
+            await page.keyboard.press("ArrowRight")
+            expect(await percent()).toBe(26)
+            await previewToggle.click()
+            await expect(divider).toBeHidden()
+            await expect(pane).toBeHidden()
+            await previewToggle.click()
+            expect(await percent()).toBe(26)
+        })
         await page.setViewportSize({ width: 375, height: 812 })
         await expect(body).toBeHidden()
+        await expect(page.locator("#previewDivider")).toBeHidden()
         await page.getByRole("button", { name: "編集に戻る" }).click()
         await expect(body).toBeVisible()
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375)
@@ -135,6 +171,7 @@ test("write, resume, preview and apply an article from the local blog", async ({
         expect(fs.existsSync(path.join(documentRoot, "assets/pologen.css"))).toBe(true)
         expect(fs.readFileSync(published, "utf8")).toContain("**本文**")
         await page.getByRole("button", { name: "この記事を編集" }).click()
+        await page.getByRole("button", { name: "編集に戻る" }).click()
         await title.fill("修正版")
         const previousSource = fs.readFileSync(published, "utf8")
         const feedPath = path.join(directory, "htdocs/feed.xml")
@@ -158,6 +195,7 @@ test("write, resume, preview and apply an article from the local blog", async ({
         expect(publishRequests).toBe(2)
         expect(fs.readFileSync(feedPath, "utf8")).toContain("修正版")
         await page.getByRole("button", { name: "この記事を編集" }).click()
+        await page.getByRole("button", { name: "編集に戻る" }).click()
         await title.fill("破棄する編集")
         await clickAndWaitForRender(page, "プレビュー", "/preview/")
         await expect(articlePreview(page).locator("[data-recent-posts] [aria-current=page]")).toHaveText("破棄する編集")
@@ -193,8 +231,7 @@ test("editing Markdown keeps both panes at their own scroll position", async ({p
     const server = await startEditor(directory)
     try {
         await page.goto(server.url + "?article=long")
-        await page.getByRole("button", {name:"この記事を編集"}).click()
-        await clickAndWaitForRender(page, "プレビュー", "/preview/")
+        await clickAndWaitForRender(page, "この記事を編集", "/preview/")
         const preview = articlePreview(page)
         await expect(preview.getByText("原稿の段落 159", {exact:true})).toBeAttached()
         const paper = page.locator("#paper")
@@ -354,9 +391,8 @@ test("all blog settings apply to the current draft, other tabs and generated fil
         const body = page.getByRole("textbox", { name: "記事本文" })
         await body.fill("書きかけの本文")
         const draftUrl = page.url()
-        await clickAndWaitForRender(page, "プレビュー", "/preview/")
         const preview = articlePreview(page)
-        await expect(preview.locator("article h1")).toHaveText("書きかけの原稿")
+        await expect(preview.locator("article h1")).toHaveText("書きかけの原稿", {timeout:30_000})
         await page.getByRole("button", { name: "ブログ設定" }).click()
         const dialog = page.getByRole("dialog", { name: "ブログ設定" })
         const sections = dialog.getByRole("navigation", { name: "設定項目" })
@@ -444,7 +480,7 @@ test("reviews the blog's staged and unstaged changes without leaving the draft",
     const server = await startEditor(directory)
     try {
         await page.goto(server.url)
-        await page.getByRole("button", {name:"新しい記事"}).click()
+        await clickAndWaitForRender(page, "新しい記事", "/preview/")
         const title = page.getByRole("textbox", {name:"記事タイトル"})
         await title.fill("執筆中の原稿")
         const url = page.url()
@@ -480,6 +516,7 @@ test("reviews the blog's staged and unstaged changes without leaving the draft",
         expect(await detail.locator("img").evaluate(image => image.complete && image.naturalWidth)).toBe(1)
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
         await dialog.getByRole("button", {name:"閉じる"}).click()
+        await page.getByRole("button", {name:"編集に戻る"}).click()
         await expect(title).toHaveValue("執筆中の原稿")
         await expect(page).toHaveURL(url)
     } finally {
@@ -669,9 +706,8 @@ test("embedded posts render on a separate content origin in the draft and the bl
         await page.getByRole("textbox", {name:"記事本文"}).fill(
             '<blockquote class="twitter-tweet"><p>投稿本文</p><a href="https://x.com/Yappo/status/2028992900303077546">日付</a></blockquote>\n' +
             '<script async src="https://platform.x.com/widgets.js" charset="utf-8"></script>')
-        await clickAndWaitForRender(page, "プレビュー", "/preview/")
         const preview = articlePreview(page)
-        await expect(preview.frameLocator('iframe[title="X Post"]').getByText("Widget ready")).toBeVisible()
+        await expect(preview.frameLocator('iframe[title="X Post"]').getByText("Widget ready")).toBeVisible({timeout:30_000})
         // A widget can finish loading its HTML before it has drawn the post.
         announceWidget = false
         await page.getByRole("textbox", {name:"記事タイトル"}).fill("埋め込みを編集中")
