@@ -10,6 +10,7 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import org.imgscalr.Scalr
+import java.net.URI
 
 @Serializable
 data class Configuration(
@@ -24,7 +25,16 @@ data class Configuration(
     val archive: ArchiveConfig = ArchiveConfig(),
     val tags: TagsConfig = TagsConfig(),
     val links: Map<String, String> = emptyMap(),
-)
+) {
+    val pageAssets: AssetsConfig
+        get() {
+            val directory = URI(site.documentBaseUrl).rawPath.orEmpty().trimEnd('/') + "/assets"
+            return AssetsConfig(
+                stylesheets = (listOf("$directory/pologen.css") + assets.stylesheets).distinct(),
+                scripts = (listOf("$directory/pologen.js") + assets.scripts).distinct(),
+            )
+        }
+}
 
 @Serializable
 data class PathsConfig(

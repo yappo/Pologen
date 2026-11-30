@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+if ! command -v npm >/dev/null 2>&1; then
+    PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+    export PATH
+fi
+project=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+jar="$project/build/libs/Pologen-1.0-SNAPSHOT-all.jar"
+# Keep the launcher usable immediately after checkout and after source updates.
+if [ ! -f "$jar" ] || [ -n "$(find "$project/src/main" "$project/editor" "$project/build.gradle.kts" -name node_modules -prune -o -type f -newer "$jar" -print | head -n 1)" ]; then
+    "$project/gradlew" -p "$project" --console=plain shadowJar
+fi
+if [ "$#" -eq 0 ]; then set -- edit; fi
+exec java -jar "$jar" "$@"

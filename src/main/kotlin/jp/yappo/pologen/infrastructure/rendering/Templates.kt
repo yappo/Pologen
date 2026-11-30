@@ -123,13 +123,6 @@ data class TagPageModel(
 )
 
 object Templates {
-    private val DEFAULT_STYLESHEETS = listOf(
-        "/assets/pologen.css",
-    )
-    private val DEFAULT_SCRIPTS = listOf(
-        "/assets/pologen.js",
-    )
-
     private val htmlTemplateEngine: TemplateEngine by lazy { createEngine(ContentType.Html) }
     private val plainTemplateEngine: TemplateEngine by lazy { createEngine(ContentType.Plain) }
     private val customTemplateEngines = ConcurrentHashMap<TemplateEngineKey, TemplateEngine>()
@@ -140,14 +133,14 @@ object Templates {
         recentEntries: List<RecentEntry>,
         relatedEntries: List<Entry> = emptyList(),
     ): String {
-        val permalink = resolveDocumentUrl(conf.site.documentBaseUrl, entry.urlPath)
+        val permalink = if (entry.urlPath.isEmpty()) "" else resolveDocumentUrl(conf.site.documentBaseUrl, entry.urlPath)
         val model = EntryPageModel(
             site = conf.toSiteMeta(),
             title = entry.title,
             publishDateLocal = entry.publishDateLocal,
             bodyHtml = entry.html,
             permalink = permalink,
-            shareTargets = buildShareTargets(permalink, entry.title, conf.site.title),
+            shareTargets = if (permalink.isEmpty()) emptyList() else buildShareTargets(permalink, entry.title, conf.site.title),
             ogpDescription = entry.ogpDescription,
             ogpImageUrl = entry.ogpImageUrl,
             toc = entry.toc,
@@ -285,8 +278,7 @@ object Templates {
     }
 
     private fun Configuration.toSiteMeta(): SiteMeta {
-        val resolvedStyles = (DEFAULT_STYLESHEETS + assets.stylesheets).distinct()
-        val resolvedScripts = (DEFAULT_SCRIPTS + assets.scripts).distinct()
+        val pageAssets = this.pageAssets
         return SiteMeta(
             title = site.title,
             description = site.description,
@@ -294,8 +286,8 @@ object Templates {
             blogTopUrl = site.blogTopUrl,
             feedXmlUrl = site.feedXmlUrl,
             faviconUrl = site.faviconUrl,
-            stylesheets = resolvedStyles,
-            scripts = resolvedScripts,
+            stylesheets = pageAssets.stylesheets,
+            scripts = pageAssets.scripts,
             author = AuthorMeta(
                 name = author.name,
                 url = author.url,

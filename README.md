@@ -10,6 +10,27 @@ $ java -jar ./build/libs/Pologen-1.0-SNAPSHOT-all.jar path/to/config.toml
 $ java -jar ./build/libs/Pologen-1.0-SNAPSHOT-all.jar --config path/to/config.toml
 ```
 
+## 記事を書く
+
+Mac では Finder で **Pologen.command** をダブルクリックします。初回はブログの `config.toml` を選ぶと、既定のブラウザでブログが開きます。次回からは前回のブログを開きます。起動中はターミナルのウィンドウを開いたままにしてください。終了は Ctrl+C です。
+
+ターミナルからはリポジトリの **`./pologen`** で同じ画面が開きます。カレントディレクトリに `config.toml` があればそれを優先します。別のブログを選ぶには `./pologen edit /path/to/config.toml` を使います。初回とソース更新時は自動ビルドするため、JDK 21 以降・Node.js と npm、および初回の依存取得にネット接続が必要です。ビルド済みの配布 jar からは `java -jar Pologen-1.0-SNAPSHOT-all.jar edit` でも起動できます。
+
+1. **新しい記事** で下書きを作るか、ブログ内の記事を開いて **この記事を編集** を選びます。
+2. タイトルと本文を書きます。本文では Markdown の見出し・太字・リンク・コードが入力に合わせて表示されます。画像は貼り付け・ドロップで挿入できます。**保存済み** になった下書きは、再起動して **下書き** から続きを開けます。
+3. **目次** の見出しを選ぶと、本文のその位置に移動できます。**プレビュー** を開くと、パソコンでは原稿の右側に記事が表示されます。スマートフォンでは画面全体がプレビューに切り替わり、**編集に戻る** で続きを書けます。
+4. **記事生成** で、新規記事は URL の日付（初期値は日本時間の当日）と URL に使う記事名を指定します。たとえば `/2026/07/24/yappod-rfc10080-support` です。既存記事の編集では元の URL を使います。記事の Markdown と画像を所定の場所に保存してサイトを再生成し、完成した記事を開きます。本番へのデプロイは既存の運用に従います。
+
+下書きとプレビュー画像は通常、設定ファイルの隣の `.pologen/` に保存します。設定ファイルが公開ツリー内にある場合はホームディレクトリの `.pologen/` を使います。
+
+下書きを捨てるには、ブログ画面の **下書き** を開き、対象の行で **削除** を選んで確認します。その下書きの原稿、貼り付けた画像、プレビュー用ファイルが削除されます。元の記事と反映済みの画像は残ります。
+
+一覧や執筆画面の **設定** から、現在開いているブログの `config.toml` の全項目を編集できます。**保存して反映** でファイルを更新し、手元のサイトを再生成します。開いている記事やプレビューにも反映され、同じブログを開いている別の編集タブも更新されます。下書きは記事の **記事生成** を押すまで公開用の出力に含まれません。
+
+**差分** で、ブログの Git リポジトリにある変更を確認できます。未ステージ（未追跡ファイルを含む）とステージ済みを切り替え、ファイルを選ぶと、テキストは行ごとの追加・削除、画像は変更前と変更後を表示します。**更新** で最新の差分を読み込みます。
+
+送るファイルを **このファイルをステージ** で選び、**ステージ済み** でコミットに含める内容を確認します。送信先のリモートとブランチを確認し、メッセージを入力して **コミットして push** を押します。手元に未送信のコミットがあれば一緒に送ります。push に失敗した場合はコミットが手元に残るので、原因を解消して **既存のコミットを push** から再送できます。
+
 ## Overview
 Pologen turns a directory tree of Markdown posts into static HTML entry pages, a site index, and an RSS feed. The CLI expects the path to a TOML configuration file, and all configured paths are resolved relative to that file’s location.
 
@@ -82,7 +103,7 @@ recentEntryCount = 10
 - `paths.documentRoot` points to the directory containing your posts, while `paths.indexHtml` and `paths.feedXml` define where the generated top page and RSS feed should be written (all relative to the configuration file).
 - `site.blogTopUrl` and `site.documentBaseUrl` supply absolute links for the generated HTML; `site.feedXmlUrl`, `site.title`, `site.description`, `site.language`, and `site.faviconUrl` drive metadata injected into HTML and RSS.
 - `author.*` configures the author info displayed on entry pages (name, profile link, and avatar).
-- `assets.stylesheets` / `assets.scripts` append additional CSS/JS after the bundled `/assets/pologen.css` and `/assets/pologen.js` defaults.
+- `assets.stylesheets` / `assets.scripts` append additional CSS/JS after the bundled assets under `site.documentBaseUrl`.
 - `images.*` governs thumbnail/full-size resizing and JPEG quality; `scaleMethod` accepts `speed`, `balanced`, `quality`, `ultra_quality`, or `automatic`. Widths must be positive and `jpegQuality` must be between `0.0` and `1.0`. JPEG quality applies only to `.jpg` and `.jpeg` outputs.
 - `sidebar.recentEntryCount` controls how many items appear in the “Recent posts” card; the `[links]` table is an insertion-order map rendered as external links in the sidebar (quote keys like `"Community Portal"` if they contain spaces).
 - The `[ogp]` table enables/disables image generation and configures the canvas, colors, and optional font/author icon assets. If `enabled = false`, OGP rendering and meta tags are skipped entirely.
@@ -91,7 +112,7 @@ recentEntryCount = 10
 - `[tags]` optionally emits a tag index and one article list per tag. `output` is relative to `paths.documentRoot`, `url` is the public root-relative tag URL, and `relatedEntryCount` limits recommendations sharing the most tags.
 
 ## Styling Defaults
-The bundled templates use a precompiled `/assets/pologen.css` containing the required Tailwind CSS, daisyUI, and Typography styles. The generator copies that stylesheet and `/assets/pologen.js` into the document root, so generated pages do not depend on Tailwind Play CDN at runtime. Custom assets are appended after these defaults.
+The generator copies the precompiled Tailwind CSS, daisyUI, and Typography styles and the bundled JavaScript into the document root’s `assets/` directory. For a document base URL ending in `/entry/`, pages load `/entry/assets/pologen.css` and `/entry/assets/pologen.js`. Custom assets are appended after these defaults.
 
 To customize page structure, copy the bundled templates from `src/main/resources/templates` into the configured `templates.directory` and edit them together. `entry.kte`, `index.kte`, and `feed.kte` are always required; `archive.kte` is additionally required when the archive is enabled, and `tags.kte` plus `tag.kte` are required when tags are enabled. Generation fails before writing output when the directory or a required template is missing. Changing a custom template invalidates cached entry HTML.
 

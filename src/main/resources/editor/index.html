@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ja">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Pologen</title>
+    <link rel="stylesheet" href="/editor.css">
+    <link rel="stylesheet" href="/diff.css">
+    <script defer src="/editor.js"></script>
+</head>
+<body class="studio">
+    <header class="masthead">
+        <a class="brand" href="/" aria-label="ブログに戻る" title="ブログに戻る">
+            <span class="brand-mark" aria-hidden="true"></span><span class="wordmark">Pologen</span>
+        </a>
+        <span id="siteName"></span>
+        <button id="settingsButton" aria-label="ブログ設定" title="ブログ設定" aria-haspopup="dialog" hidden><span aria-hidden="true">⚙︎</span><span class="settings-label">設定</span></button>
+        <button id="diffButton" aria-haspopup="dialog" aria-label="ブログの差分" title="ブログの差分" hidden>差分</button>
+        <nav id="browse" aria-label="ブログの操作" hidden>
+            <button id="articles">記事一覧</button>
+            <button id="drafts">下書き</button>
+            <button id="edit" aria-label="この記事を編集" hidden><span><span class="edit-context">この記事を</span>編集</span></button>
+            <button id="new" class="primary"><span aria-hidden="true">＋</span>新しい記事</button>
+        </nav>
+        <nav id="writing" aria-label="原稿の操作" hidden>
+            <span id="status" role="status"></span>
+            <button id="preview" class="preview-toggle" aria-pressed="false" aria-controls="proof">
+                <span class="split-icon" aria-hidden="true"></span><span class="preview-label">プレビュー</span><span class="back-label">編集に戻る</span>
+            </button>
+            <button id="publish" class="primary">記事生成<span aria-hidden="true">→</span></button>
+        </nav>
+    </header>
+    <p id="error" role="alert" hidden></p>
+    <main id="workspace" hidden>
+        <section id="paper" aria-label="記事の編集">
+            <div class="writing-layout">
+                <details id="outline">
+                    <summary>目次</summary>
+                    <nav id="headings" aria-label="本文の見出し"></nav>
+                </details>
+                <div class="manuscript">
+                    <div class="document-meta">
+                        <span id="documentKind"></span><span id="articlePath" hidden></span>
+                    </div>
+                    <div class="title-field">
+                        <span id="titleMeasure" aria-hidden="true"></span>
+                        <textarea id="title" aria-label="記事タイトル" placeholder="記事タイトル" rows="1" autocomplete="off"></textarea>
+                    </div>
+                    <div id="body"></div>
+                </div>
+            </div>
+            <footer class="paper-footer">
+                <span>Markdown</span>
+                <span id="characterCount" title="Markdown 記法を含む本文の文字数"></span>
+            </footer>
+        </section>
+        <section id="proofPane" aria-label="プレビュー" hidden>
+            <header class="proof-heading"><span class="split-icon" aria-hidden="true"></span>記事プレビュー</header>
+            <iframe id="proof" title="記事プレビュー" sandbox="allow-scripts" hidden></iframe>
+        </section>
+    </main>
+    <iframe id="site" title="ブログ" sandbox="allow-scripts allow-popups allow-top-navigation-by-user-activation" hidden></iframe>
+    <dialog id="diffDialog" aria-labelledby="diffTitle">
+        <header class="diff-header">
+            <div><h2 id="diffTitle">ブログの差分</h2><span id="diffRepository"></span></div>
+            <div class="diff-actions"><button id="diffReload" type="button">更新</button><form method="dialog"><button class="close" aria-label="閉じる">×</button></form></div>
+        </header>
+        <div id="diffToolbar" hidden>
+            <nav id="diffStages" aria-label="比較する変更">
+                <button type="button" value="worktree">未ステージ</button>
+                <button type="button" value="staged">ステージ済み</button>
+            </nav>
+            <div class="diff-stage-actions">
+                <button id="diffStageFile" type="button" hidden></button>
+                <button id="diffStageAll" type="button" hidden>すべてステージ</button>
+            </div>
+        </div>
+        <p id="diffMessage" class="diff-message" aria-live="polite"></p>
+        <div id="diffLayout" hidden>
+            <nav id="diffFiles" aria-label="変更ファイル"></nav>
+            <select id="diffSelect" aria-label="変更ファイルを選択"></select>
+            <section id="diffDetail" aria-label="ファイルの差分"></section>
+        </div>
+        <footer id="diffPublish" hidden>
+            <p id="diffTarget"></p>
+            <div id="diffCommitForm" hidden>
+                <input id="diffCommitMessage" aria-label="コミットメッセージ" placeholder="コミットメッセージ" autocomplete="off">
+                <button type="button" id="diffCommit" class="primary">コミットして push</button>
+            </div>
+            <button type="button" id="diffPushOnly" hidden>既存のコミットを push</button>
+            <span id="diffPushHead" hidden></span>
+            <p id="diffResult" role="status" hidden></p>
+        </footer>
+    </dialog>
+    <dialog id="settingsDialog" aria-labelledby="settingsTitle">
+        <form id="settingsForm" novalidate>
+            <header class="settings-heading">
+                <h2 id="settingsTitle">ブログ設定</h2>
+                <button type="button" class="close" id="settingsClose" aria-label="閉じる">×</button>
+            </header>
+            <div class="settings-layout">
+                <nav id="settingsNav" aria-label="設定項目"></nav>
+                <select id="settingsSelect" aria-label="設定項目を選択"></select>
+                <div id="settingsPanel"></div>
+            </div>
+            <p id="settingsError" role="alert" hidden></p>
+            <footer class="settings-footer">
+                <span>保存すると手元のブログを再生成します。</span>
+                <button type="submit" id="settingsSave" class="primary">保存して反映</button>
+            </footer>
+        </form>
+    </dialog>
+    <dialog id="drawer" aria-labelledby="drawerTitle">
+        <header class="dialog-header">
+            <h2 id="drawerTitle">下書き</h2>
+            <form method="dialog"><button class="close" aria-label="閉じる">×</button></form>
+        </header>
+        <div id="draftList"></div>
+        <p id="drawerError" class="dialog-error" role="alert" hidden></p>
+    </dialog>
+    <dialog id="destination" aria-labelledby="destinationTitle">
+        <form id="publishForm">
+            <h2 id="destinationTitle">記事生成</h2>
+            <p class="publish-title" id="publishTitle"></p>
+            <label for="urlDate">URL の日付</label>
+            <input id="urlDate" type="date" min="0001-01-01" max="9999-12-31" required>
+            <label for="slug">URL に使う記事名</label>
+            <input id="slug" required pattern="[\p{L}\p{N}_\-][\p{L}\p{N}._\-]*" title="文字・数字・ハイフン・アンダースコアが使えます。途中にはピリオドも使えます。" placeholder="yappod-rfc10080-support" autocapitalize="none" spellcheck="false">
+            <code id="publishPath"></code>
+            <p id="publishError" class="dialog-error" role="alert" hidden></p>
+            <div class="actions"><button type="button" id="cancel">戻る</button><button class="primary">生成する</button></div>
+        </form>
+    </dialog>
+</body>
+</html>

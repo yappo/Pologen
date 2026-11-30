@@ -15,7 +15,11 @@ class ConfigurationLoader(
         require(path.isRegularFile()) {
             "Configuration file does not exist: $path"
         }
-        val decoded = reader.decodeFromFile(Configuration.serializer(), path.toString())
+        return parse(Files.readString(path), path)
+    }
+
+    internal fun parse(source: String, path: Path): Configuration {
+        val decoded = reader.decodeFromString(Configuration.serializer(), source)
         val configBaseDir = path.toAbsolutePath().normalize().parent
         val resolved = decoded.copy(
             templates = decoded.templates.copy(

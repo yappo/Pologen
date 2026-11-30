@@ -1,0 +1,237 @@
+package jp.yappo.pologen.infrastructure.editor
+
+import com.google.gson.JsonObject
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import com.sun.net.httpserver.HttpHandler
+import org.jsoup.Jsoup
+import java.net.InetSocketAddress
+import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.time.LocalDate
+import java.time.ZoneId
+
+internal class EditorServer(private val site: EditorWorkspace) : AutoCloseable {
+    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    val port: Int get() = server.address.port
+
+    fun start() {
+        server.createContext("/", EditorRoutes(site))
+        server.start()
+    }
+
+    override fun close() = server.stop(0)
+}
+
+internal class EditorRoutes(private val site: EditorWorkspace) : HttpHandler {
+    // Existing pages can still reference the original site-root asset URLs.
+    private val bundledAssets = setOf("/assets/pologen.css", "/assets/pologen.js")
+
+    private val pushing = java.util.concurrent.atomic.AtomicBoolean()
+
+    override fun handle(exchange: HttpExchange) {
+        val git = BlogGitDiff(site.paths.configBaseDir, site.root)
+        if (exchange.requestURI.path == "/api/git/push") {
+            // A remote can take time to respond. Keep draft autosaves on the normal server thread.
+            Thread.startVirtualThread { handleRequest(exchange, git) }
+        } else handleRequest(exchange, git)
+    }
+
+    private fun handleRequest(exchange: HttpExchange, git: BlogGitDiff) {
+        exchange.use {
+            try {
+                require(exchange.requestHeaders.getFirst("Host") == "127.0.0.1:${exchange.localAddress.port}")
+                exchange.responseHeaders.set("Cache-Control", "no-store")
+                exchange.responseHeaders.set("X-Content-Type-Options", "nosniff")
+                route(exchange, git)
+            } catch (ex: Exception) {
+                if (exchange.responseCode == -1) {
+                    val code = when (ex) {
+                        is NoSuchFileException -> 404
+                        is EditConflict -> 409
+                        else -> 400
+                    }
+                    exchange.text(ex.message ?: "リクエストに失敗しました", code = code)
+                }
+            }
+        }
+    }
+
+    private fun route(http: HttpExchange, git: BlogGitDiff) {
+        val path = http.requestURI.path
+        if (path.startsWith("/api/")) {
+            require(http.requestMethod == "POST" && http.requestHeaders.getFirst("X-Pologen-Editor") == "1")
+            val origin = http.requestHeaders.getFirst("Origin")
+            require(origin == null || origin == "http://127.0.0.1:${http.localAddress.port}")
+            val result: Any = if (path == "/api/image") {
+                mapOf("filename" to site.upload(http.query("id"), http.readLimited(40 * 1024 * 1024)))
+            } else {
+                val req = json.fromJson(String(http.readLimited(16 * 1024 * 1024), Charsets.UTF_8), JsonObject::class.java)
+                when (path) {
+                    "/api/git/changes" -> git.overview()
+                    "/api/git/file" -> git.detail(req["stage"].asString, req["path"].asString)
+                    "/api/git/stage" -> {
+                        git.changeStage(req["stage"].asString, req["paths"].asJsonArray.map { it.asString }, req["revision"].asString)
+                        emptyMap<String, String>()
+                    }
+                    "/api/git/commit" -> git.commit(req["revision"].asString, req["message"].asString)
+                    "/api/git/push" -> {
+                        if (!pushing.compareAndSet(false, true)) throw EditConflict("push を実行中です。完了してから更新してください。")
+                        try {
+                            mapOf("head" to git.push(req["head"].asString, req["targetId"].asString))
+                        } finally {
+                            pushing.set(false)
+                        }
+                    }
+                    "/api/settings" -> site.settingsDocument()
+                    "/api/settings/save" -> site.applySettings(req["revision"].asString, req["source"].asString)
+                    "/api/list" -> mapOf("title" to site.settings.site.title, "articles" to site.articles(), "drafts" to site.drafts())
+                    "/api/open" -> site.open(req.get("article")?.asString)
+                    "/api/draft" -> site.read(req["id"].asString)
+                    "/api/save" -> site.save(req["id"].asString, req["revision"].asLong, req["source"].asString)
+                    "/api/discard" -> {
+                        site.discard(req["id"].asString, req["revision"].asLong)
+                        emptyMap<String, String>()
+                    }
+                    "/api/suggest" -> mapOf("date" to LocalDate.now(ZoneId.of("Asia/Tokyo")).toString())
+                    "/api/publish" -> mapOf("article" to site.publish(req["id"].asString, req["revision"].asLong, req["path"].asString))
+                    else -> throw NoSuchFileException(path)
+                }
+            }
+            http.text(json.toJson(result), "application/json")
+            return
+        }
+        require(http.requestMethod == "GET")
+        when {
+            path == "/" -> {
+                http.responseHeaders.set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+                http.resource("editor/index.html", "text/html")
+            }
+            path in setOf("/editor.js", "/editor.css", "/diff.css") -> http.resource("editor$path", mime(path))
+            path == "/view" -> {
+                val post = http.optionalQuery("article")
+                val page = if (post == null) site.paths.indexHtml else inside(site.root, Path.of(post).resolve("index.html").toString())
+                val pageBase = if (post == null) site.settings.site.blogTopUrl else
+                    site.settings.site.documentBaseUrl.trimEnd('/') + "/" + encodePath(post) + "/"
+                val html = if (Files.isRegularFile(page)) Files.readString(page) else fallbackIndex()
+                http.page(localPage(html, pageBase))
+            }
+            path.startsWith("/preview/") -> {
+                val (id, rest) = path.removePrefix("/preview/").split('/', limit = 2).let { it.first() to it.getOrElse(1) { "" } }
+                if (rest.isEmpty()) http.page(site.preview(id))
+                else http.asset(site.previewAsset(id, rest) ?: throw NoSuchFileException(rest))
+            }
+            path in bundledAssets -> http.resource(path.drop(1), mime(path))
+            path.startsWith(site.publicPrefix + "/") && path.removePrefix(site.publicPrefix) in bundledAssets ->
+                http.resource(path.removePrefix(site.publicPrefix).drop(1), mime(path))
+            else -> {
+                val relative = path.trimStart('/')
+                val asset = if (site.publicPrefix.isEmpty() || path.startsWith(site.publicPrefix + "/")) {
+                    inside(site.root, path.removePrefix(site.publicPrefix).trimStart('/'))
+                } else inside(site.paths.indexHtml.parent, relative)
+                http.asset(asset)
+            }
+        }
+    }
+
+    private fun fallbackIndex(): String {
+        val doc = Jsoup.parse("""
+            <!doctype html><html lang="ja"><head><meta name="viewport" content="width=device-width, initial-scale=1">
+            <link rel="stylesheet" href="/editor.css"></head><body><main class="library-page">
+            <header><h1></h1></header><h2>記事一覧</h2><ul></ul></main></body></html>
+        """.trimIndent())
+        doc.title(site.settings.site.title)
+        doc.selectFirst("h1")!!.text(site.settings.site.title)
+        if (site.settings.site.description.isNotBlank()) {
+            doc.selectFirst("header")!!.appendElement("p").text(site.settings.site.description)
+        }
+        val list = doc.selectFirst("ul")!!
+        val articles = site.articles()
+        if (articles.isEmpty()) list.parent()!!.appendElement("p").text("まだ記事がありません。上の「新しい記事」から書きはじめられます。")
+        articles.forEach { entry ->
+            list.appendElement("li").appendElement("a")
+                .attr("href", site.settings.site.documentBaseUrl.trimEnd('/') + "/" + encodePath(entry.path) + "/").text(entry.title)
+        }
+        return doc.outerHtml()
+    }
+
+    private fun localPage(html: String, base: String): String {
+        val doc = Jsoup.parse(html, URI(site.settings.site.documentBaseUrl).resolve(base).toString())
+        val articleBase = URI(site.settings.site.documentBaseUrl)
+        val articles = site.articles().mapTo(mutableSetOf()) { it.path }
+        val origin = URI(site.settings.site.documentBaseUrl).resolve("/")
+        for (link in doc.select("a[href]")) {
+            if (link.attr("href").startsWith("#")) continue
+            val uri = runCatching { URI(link.absUrl("href")) }.getOrNull() ?: continue
+            val post = uri.path.orEmpty().removePrefix(site.publicPrefix + "/").trim('/')
+            if (uri.authority == origin.authority && uri.path.orEmpty().startsWith(site.publicPrefix + "/") && post in articles) {
+                link.attr("href", "/?article=" + URLEncoder.encode(post, Charsets.UTF_8)).attr("target", "_top")
+            } else if (uri == articleBase.resolve(site.settings.site.blogTopUrl)) {
+                link.attr("href", "/").attr("target", "_top")
+            } else {
+                link.attr("href", uri.toString()).attr("target", "_blank").attr("rel", "noopener")
+            }
+        }
+        doc.select("[src],link[href],[data-full-src]").forEach { element ->
+            for (key in listOf("src", "href", "data-full-src")) {
+                if (!element.hasAttr(key) || element.attr(key).isEmpty()) continue
+                val uri = runCatching { URI(element.absUrl(key)) }.getOrNull() ?: continue
+                if (uri.authority == origin.authority) element.attr(key, uri.rawPath + (uri.rawQuery?.let { "?$it" } ?: ""))
+            }
+        }
+        return doc.outerHtml()
+    }
+
+    private fun encodePath(path: String) = URI(null, null, "/$path", null).rawPath.removePrefix("/")
+
+    private fun HttpExchange.optionalQuery(name: String): String? =
+        requestURI.rawQuery?.split('&')?.firstOrNull { it.substringBefore('=') == name }
+            ?.substringAfter('=')?.let { URLDecoder.decode(it, Charsets.UTF_8) }
+
+    private fun HttpExchange.query(name: String) = requireNotNull(optionalQuery(name))
+    private fun HttpExchange.readLimited(limit: Int): ByteArray = requestBody.readNBytes(limit + 1).also {
+        require(it.size <= limit) { "ファイルが大きすぎます" }
+    }
+
+    private fun HttpExchange.page(html: String) {
+        responseHeaders.set("Content-Security-Policy", "sandbox allow-scripts allow-popups allow-top-navigation-by-user-activation; form-action 'none'")
+        text(html, "text/html")
+    }
+
+    private fun HttpExchange.asset(path: Path) {
+        val type = mime(path.toString())
+        require(type != "application/octet-stream" && Files.isRegularFile(path))
+        responseHeaders.set("Content-Security-Policy", "sandbox")
+        responseHeaders.set("Content-Type", type)
+        sendResponseHeaders(200, Files.size(path))
+        Files.newInputStream(path).use { it.copyTo(responseBody) }
+    }
+
+    private fun HttpExchange.resource(name: String, type: String) {
+        val data = EditorServer::class.java.classLoader.getResourceAsStream(name)?.use { it.readBytes() }
+            ?: throw NoSuchFileException(name)
+        responseHeaders.set("Content-Type", type)
+        sendResponseHeaders(200, data.size.toLong())
+        responseBody.write(data)
+    }
+
+    private fun HttpExchange.text(value: String, type: String = "text/plain", code: Int = 200) {
+        val bytes = value.toByteArray()
+        responseHeaders.set("Content-Type", "$type; charset=utf-8")
+        sendResponseHeaders(code, bytes.size.toLong())
+        responseBody.write(bytes)
+    }
+
+    private fun mime(path: String) = when (path.substringAfterLast('.').lowercase()) {
+        "js" -> "application/javascript"
+        "css" -> "text/css"
+        "jpg", "jpeg" -> "image/jpeg"
+        "png", "gif", "webp", "avif", "svg", "ico" -> if (path.endsWith(".svg")) "image/svg+xml" else "image/" + path.substringAfterLast('.')
+        "woff", "woff2" -> "font/" + path.substringAfterLast('.')
+        else -> "application/octet-stream"
+    }
+}

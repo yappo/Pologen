@@ -60,7 +60,7 @@ class HtmlGenerationSpec : FunSpec({
         written shouldContain "[&_a:focus-visible]:ring-2"
         written shouldContain "<a href=\"https://example.com/reference\">reference</a>"
         written shouldContain entry.title
-        written shouldContain "<html lang=\"ja\">"
+        written shouldContain "<html lang=\"ja\" data-theme=\"dark\">"
         written shouldContain "/assets/pologen.css"
         written shouldContain "/assets/custom.css"
         written shouldContain "/assets/pologen.js"

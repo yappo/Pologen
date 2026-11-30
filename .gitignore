@@ -48,3 +48,6 @@ bin/
 node_modules/
 playwright-report/
 test-results/
+
+# Private editor sessions when the blog is kept in the checkout
+.pologen/

@@ -33,8 +33,9 @@ class MarkdownService(
         val drafts = discoverMarkdownFiles(dirPath).map { filePath ->
             createDraft(rootDirPath, filePath, newEntryPublishDate)
         }
+        val renderConfiguration = conf.copy(assets = conf.pageAssets)
         val renderConfigSha256 = sha256Hex(
-            "$ENTRY_CACHE_VERSION|${templateFingerprint(conf, configBaseDir)}|${configBaseDir.toAbsolutePath().normalize()}|$conf"
+            "$ENTRY_CACHE_VERSION|${templateFingerprint(conf, configBaseDir)}|${configBaseDir.toAbsolutePath().normalize()}|$renderConfiguration"
         )
         val navigationSha256 = sha256Hex(
             drafts.joinToString("\n") { draft ->
@@ -64,31 +65,10 @@ class MarkdownService(
     }
 
     private fun createDraft(rootDirPath: Path, filePath: Path, newEntryPublishDate: String): EntryDraft {
-        val lines = Files.readAllLines(filePath)
-        val titleLine = lines.firstOrNull()
-        val title = requireNotNull(
-            titleLine
-                ?.let { line ->
-                    when {
-                        line.startsWith("title: ") -> line.removePrefix("title: ")
-                        line == "title:" -> ""
-                        else -> line
-                    }
-                }
-                ?.trim()
-                ?.takeIf(String::isNotBlank)
-        ) {
+        val article = ArticleSource.parse(Files.readAllLines(filePath))
+        require(article.title.isNotBlank()) {
             "The first line of $filePath must contain an article title, either as plain text or as: title: Your Title"
         }
-        val tagsLine = lines.getOrNull(1)?.takeIf { it.startsWith("tags:") }
-        val tags = tagsLine
-            ?.removePrefix("tags:")
-            ?.split(',')
-            ?.map(String::trim)
-            ?.filter(String::isNotBlank)
-            ?.distinct()
-            .orEmpty()
-        val markdown = lines.drop(if (tagsLine == null) 1 else 2).joinToString("\n").trim()
         val relativePath = rootDirPath.relativize(filePath.parent).toString().replace(File.separatorChar, '/')
         val urlPath = "/${if (relativePath.isBlank()) "" else "$relativePath/"}"
         val metaFilePath = filePath.parent.resolve("meta.toml")
@@ -96,13 +76,13 @@ class MarkdownService(
         return EntryDraft(
             filePath = filePath,
             metaFilePath = metaFilePath,
-            title = title,
-            markdown = markdown,
+            title = article.title,
+            markdown = article.body,
             urlPath = urlPath,
             sourceSha256 = sha256Hex(filePath),
             existingMeta = existingMeta,
             publishDate = existingMeta?.publishDate ?: newEntryPublishDate,
-            tags = tags,
+            tags = article.tags,
         )
     }
 

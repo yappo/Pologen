@@ -1,0 +1,356 @@
+const { test, expect } = require("@playwright/test")
+const { spawn } = require("node:child_process")
+const fs = require("node:fs")
+const os = require("node:os")
+const path = require("node:path")
+const readline = require("node:readline")
+
+async function startEditor(directory) {
+    const jar = path.resolve("build/libs/Pologen-1.0-SNAPSHOT-all.jar")
+    const proc = spawn("java", ["-Djava.awt.headless=true", "-jar", jar, "edit", "config.toml"], {
+        cwd: directory, stdio: ["ignore", "pipe", "inherit"],
+    })
+    const exited = new Promise(resolve => proc.once("exit", resolve))
+    const url = await new Promise((resolve, reject) => {
+        proc.once("error", reject)
+        proc.once("exit", code => reject(new Error("Editor exited with " + code)))
+        readline.createInterface({ input: proc.stdout }).on("line", line => {
+            if (line.startsWith("Pologen: ")) resolve(line.slice("Pologen: ".length))
+        })
+    })
+    return {url, stop: async () => { proc.kill(); await exited }}
+}
+
+async function expectArticlePalette(frame) {
+    await expect(frame.locator("body")).toHaveCSS("background-color", "rgb(2, 6, 23)")
+    await expect(frame.locator(".prose p").first()).toHaveCSS("color", "rgb(209, 213, 219)")
+    await expect(frame.locator(".prose h2").first()).toHaveCSS("color", "rgb(255, 255, 255)")
+}
+
+test("write, resume, preview and apply an article from the local blog", async ({ page }) => {
+    test.setTimeout(90_000)
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pologen-editor-browser-"))
+    const documentRoot = path.join(directory, "htdocs/entry")
+    const oldPost = path.join(documentRoot, "older")
+    fs.mkdirSync(oldPost, { recursive: true })
+    const config = fs.readFileSync("build/e2e-site/config.toml", "utf8")
+        .replace('documentRoot = "htdocs"', 'documentRoot = "htdocs/entry"')
+        .replace('documentBaseUrl = "http://127.0.0.1:4174"', 'documentBaseUrl = "http://127.0.0.1:4174/entry/"')
+    fs.writeFileSync(path.join(directory, "config.toml"), config + '\n[assets]\nstylesheets = ["/daisy.css"]\n')
+    fs.copyFileSync(require.resolve("daisyui/dist/full.css"), path.join(directory, "htdocs/daisy.css"))
+    fs.writeFileSync(path.join(oldPost, "index.md"), "title: 既存の記事\n\n## 見出し\n\n本文")
+    // Previously generated articles have neither a theme attribute nor a prefixed asset URL.
+    fs.writeFileSync(path.join(oldPost, "index.html"), `<!doctype html>
+        <link rel="stylesheet" href="/assets/pologen.css"><link rel="stylesheet" href="/daisy.css">
+        <body class="bg-slate-950 text-slate-100"><article class="prose prose-invert">
+        <h2>見出し</h2><p>本文</p></article></body>`)
+    const server = await startEditor(directory)
+    try {
+        const url = server.url
+        const additionalCss = page.waitForResponse(response => response.url() === url + "daisy.css" && response.ok())
+        await page.goto(url + "?article=older")
+        await additionalCss
+        await expectArticlePalette(page.frameLocator("#site"))
+        await page.getByRole("button", { name: "新しい記事" }).click()
+        const body = page.getByRole("textbox", { name: "記事本文" })
+        const title = page.getByRole("textbox", { name: "記事タイトル" })
+        const longTitle = "左右に並べても最後まで読める長い日本語の記事タイトル"
+        await body.fill("## 見出し\n\n**本文**")
+        await title.fill(longTitle)
+        await expect(page.getByRole("status")).toHaveText("保存済み")
+        await page.reload()
+        await expect(body).toContainText("本文")
+        await page.getByRole("button", { name: "見出し", exact: true }).click()
+        await expect(body).toBeFocused()
+        await page.getByRole("button", { name: "プレビュー" }).click()
+        const proof = page.frameLocator("#proof")
+        await expect(proof.getByRole("heading", { name: longTitle })).toBeVisible()
+        expect(await title.evaluate(el =>
+            el.clientHeight > parseFloat(getComputedStyle(el).lineHeight) * 1.5 &&
+            el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1
+        )).toBe(true)
+        await expect(proof.locator("strong")).toHaveText("本文")
+        await expectArticlePalette(proof)
+        await page.setViewportSize({ width: 375, height: 812 })
+        await expect(body).toBeHidden()
+        await page.getByRole("button", { name: "編集に戻る" }).click()
+        await expect(body).toBeVisible()
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375)
+        await title.fill("")
+        await page.getByRole("button", { name: "プレビュー" }).click()
+        await page.getByRole("button", { name: "記事生成", exact: true }).click()
+        await expect(title).toBeFocused()
+        await expect(page.getByRole("alert")).toHaveText("タイトルを入力してください")
+        await title.fill("テスト\n記事")
+        await expect(title).toHaveValue("テスト記事")
+        await page.getByRole("button", { name: "記事生成", exact: true }).click()
+        const urlDate = page.getByLabel("URL の日付")
+        const slug = page.getByLabel("URL に使う記事名")
+        await expect(urlDate).toHaveValue(/^\d{4}-\d{2}-\d{2}$/)
+        await expect(slug).toBeEmpty()
+        await page.getByRole("button", { name: "生成する" }).click()
+        await expect(slug).toBeFocused()
+        await urlDate.fill("2026-07-24")
+        await slug.fill("yappod-rfc10080-support")
+        const postPath = "2026/07/24/yappod-rfc10080-support"
+        await expect(page.locator("#publishPath")).toHaveText("/" + postPath)
+        await page.getByRole("button", { name: "生成する" }).click()
+        await expect(page.frameLocator("#site").getByRole("heading", { name: "テスト記事" })).toBeVisible()
+        await expectArticlePalette(page.frameLocator("#site"))
+        const published = path.join(documentRoot, postPath, "index.md")
+        const publishedHtml = fs.readFileSync(path.join(documentRoot, postPath, "index.html"), "utf8")
+        expect(publishedHtml).toContain('href="/entry/assets/pologen.css"')
+        expect(fs.existsSync(path.join(documentRoot, "assets/pologen.css"))).toBe(true)
+        expect(fs.readFileSync(published, "utf8")).toContain("**本文**")
+        await page.getByRole("button", { name: "この記事を編集" }).click()
+        await page.getByRole("textbox", { name: "記事タイトル" }).fill("修正版")
+        await page.getByRole("button", { name: "記事生成", exact: true }).click()
+        await expect(page.frameLocator("#site").getByRole("heading", { name: "修正版" })).toBeVisible()
+        expect(fs.readFileSync(path.join(directory, "htdocs/feed.xml"), "utf8")).toContain("修正版")
+        await page.getByRole("button", { name: "この記事を編集" }).click()
+        await title.fill("破棄する編集")
+        await page.getByRole("link", { name: "ブログに戻る" }).click()
+        await page.getByRole("button", { name: "下書き", exact: true }).click()
+        const drawer = page.getByRole("dialog", { name: "下書き", exact: true })
+        const discard = drawer.getByRole("button", { name: "「破棄する編集」の下書きを削除" })
+        page.once("dialog", dialog => dialog.dismiss())
+        await discard.click()
+        await expect(drawer.getByRole("link", { name: /破棄する編集/ })).toBeVisible()
+        page.once("dialog", dialog => dialog.accept())
+        await discard.click()
+        await expect(drawer).toContainText("下書きはありません")
+        expect(fs.readFileSync(published, "utf8")).toContain("修正版")
+        expect(fs.readFileSync(published, "utf8")).not.toContain("破棄する編集")
+    } finally {
+        await server.stop()
+        fs.rmSync(directory, { recursive: true, force: true })
+    }
+})
+
+test("all blog settings apply to the current draft, other tabs and generated files", async ({ page, context }) => {
+    test.setTimeout(90_000)
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pologen-settings-"))
+    const configPath = path.join(directory, "config.toml")
+    const config = fs.readFileSync("build/e2e-site/config.toml", "utf8") +
+        '\n# Keep this note\n[links]\n"Old link" = "https://example.com"\n'
+    fs.writeFileSync(configPath, config)
+    fs.mkdirSync(path.join(directory, "htdocs"))
+    const publicDir = path.join(directory, "public")
+    const posts = path.join(publicDir, "entries")
+    fs.mkdirSync(path.join(posts, "example"), { recursive: true })
+    fs.writeFileSync(path.join(posts, "example/index.md"), "title: 保存済みの記事\ntags: 近況\n\n本文")
+    fs.writeFileSync(path.join(publicDir, "extra.css"), ".prose { outline: 1px solid green }")
+    fs.writeFileSync(path.join(publicDir, "extra.js"), "")
+    fs.cpSync("src/main/resources/templates", path.join(directory, "theme"), { recursive: true })
+    const server = await startEditor(directory)
+    try {
+        const library = await context.newPage()
+        await library.goto(server.url)
+        await page.goto(server.url)
+        await page.getByRole("button", { name: "新しい記事" }).click()
+        const title = page.getByRole("textbox", { name: "記事タイトル" })
+        await title.fill("書きかけの原稿")
+        const body = page.getByRole("textbox", { name: "記事本文" })
+        await body.fill("書きかけの本文")
+        const draftUrl = page.url()
+        await page.getByRole("button", { name: "プレビュー" }).click()
+        const preview = page.frameLocator("#proof")
+        await expect(preview.locator("article h1")).toHaveText("書きかけの原稿")
+        await page.getByRole("button", { name: "ブログ設定" }).click()
+        const dialog = page.getByRole("dialog", { name: "ブログ設定" })
+        const sections = dialog.getByRole("navigation", { name: "設定項目" })
+        const open = name => sections.getByRole("button", { name, exact: true }).click()
+        const field = name => dialog.locator('[name="' + name + '"]')
+        // Exercise every setting, including tables absent from the input file.
+        const groups = [
+            ["ブログ", { "site.title": "変更後のブログ", "site.description": "新しい説明", "site.language": "ja",
+                "site.blogTopUrl": "/", "site.documentBaseUrl": "https://example.com/entries",
+                "site.feedXmlUrl": "/rss.xml", "site.faviconUrl": "/icon.png" }],
+            ["著者", { "author.name": "編集中の著者", "author.url": "/author", "author.iconUrl": "/author.png" }],
+            ["記事の画像", { "images.thumbWidth": "256", "images.fullMaxWidth": "900", "images.jpegQuality": "0.75", "images.scaleMethod": "balanced" }],
+            ["シェア画像", { "ogp.enabled": true, "ogp.width": "400", "ogp.height": "200", "ogp.backgroundColor": "#101112",
+                "ogp.titleColor": "#eeeeee", "ogp.bodyColor": "#dddddd", "ogp.accentColor": "#ff7700",
+                "ogp.fontPath": "", "ogp.authorIconPath": "" }],
+            ["サイドバー", { "sidebar.recentEntryCount": "2" }],
+            ["アーカイブ", { "archive.enabled": true, "archive.output": "all/index.html", "archive.url": "/all/" }],
+            ["タグ", { "tags.enabled": true, "tags.output": "topics", "tags.url": "/topics/", "tags.relatedEntryCount": "1" }],
+            ["CSS・JavaScript", { "assets.stylesheets": "/extra.css", "assets.scripts": "/extra.js" }],
+            ["テンプレート", { "templates.directory": "theme" }],
+            ["ファイルの場所", { "paths.documentRoot": "public/entries", "paths.indexHtml": "public/index.html", "paths.feedXml": "public/rss.xml" }],
+        ]
+        for (const [name, entries] of groups) {
+            await open(name)
+            for (const [key, value] of Object.entries(entries)) {
+                if (typeof value === "boolean") await field(key).setChecked(value)
+                else if (key === "images.scaleMethod") await field(key).selectOption(value)
+                else await field(key).fill(value)
+            }
+        }
+        await open("リンク")
+        await dialog.getByRole("button", { name: "削除" }).click()
+        await dialog.getByRole("button", { name: "リンクを追加" }).click()
+        await dialog.getByLabel("リンクの表示名").fill("連絡先")
+        await dialog.getByLabel("リンクの URL").fill("https://example.com/contact")
+        await dialog.getByRole("button", { name: "保存して反映" }).click()
+        await expect(dialog).toBeHidden({timeout: 30_000})
+        await expect(page).toHaveURL(draftUrl)
+        await expect(title).toHaveValue("書きかけの原稿")
+        await expect(body).toContainText("書きかけの本文")
+        await expect(preview.locator("header")).toContainText("変更後のブログ")
+        await expect(preview.locator("article")).toContainText("編集中の著者")
+        await expect(preview.getByRole("link", {name: "連絡先"})).toHaveAttribute("href", "https://example.com/contact")
+        await expect(preview.locator('link[rel=stylesheet]').first()).toHaveAttribute("href", "/entries/assets/pologen.css")
+        await expect(preview.locator(".prose")).toHaveCSS("outline-style", "solid")
+        await expect(library).toHaveTitle("変更後のブログ · Pologen")
+        await expect(library.frameLocator("#site").locator("header")).toContainText("変更後のブログ")
+        await expect(library.frameLocator("#site").getByRole("link", {name: "保存済みの記事"}).first()).toBeVisible()
+        const source = fs.readFileSync(configPath, "utf8")
+        expect(source).toContain("# Keep this note")
+        expect(source).not.toContain("Old link")
+        expect(source).not.toContain(directory)
+        for (const name of ["entries/example/ogp.png", "entries/all/index.html", "entries/topics/index.html", "rss.xml"])
+            expect(fs.existsSync(path.join(publicDir, name))).toBe(true)
+        expect(fs.readFileSync(path.join(publicDir, "rss.xml"), "utf8")).not.toContain("書きかけの原稿")
+        await page.setViewportSize({ width: 320, height: 680 })
+        await page.getByRole("button", { name: "ブログ設定" }).click()
+        await dialog.getByLabel("設定項目を選択").selectOption("templates")
+        await expect(field("templates.directory")).toHaveValue("theme")
+        await dialog.getByLabel("設定項目を選択").selectOption("site")
+        await field("site.title").fill("競合する変更")
+        fs.appendFileSync(configPath, "# 外部の変更\n")
+        await dialog.getByRole("button", { name: "保存して反映" }).click()
+        await expect(dialog.getByRole("alert")).toContainText("設定ファイルが更新")
+        expect(fs.readFileSync(configPath,"utf8")).not.toContain("競合する変更")
+        await dialog.getByRole("button", {name:"閉じる"}).click()
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+    } finally {
+        await server.stop()
+        fs.rmSync(directory, { recursive: true, force: true })
+    }
+})
+
+test("reviews the blog's staged and unstaged changes without leaving the draft", async ({ page }) => {
+    test.setTimeout(90_000)
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pologen-git-review-"))
+    const git = (...args) => require("node:child_process").execFileSync("git", ["-C", directory,
+        "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "core.hooksPath=/dev/null",
+        "-c", "commit.gpgsign=false", ...args])
+    fs.mkdirSync(path.join(directory, "htdocs"))
+    fs.copyFileSync("build/e2e-site/config.toml", path.join(directory, "config.toml"))
+    const article = path.join(directory, "readme.md")
+    fs.writeFileSync(article, "ブログの原文\n")
+    fs.writeFileSync(path.join(directory, ".gitignore"), ".pologen/\n")
+    const server = await startEditor(directory)
+    try {
+        await page.goto(server.url)
+        await page.getByRole("button", {name:"新しい記事"}).click()
+        const title = page.getByRole("textbox", {name:"記事タイトル"})
+        await title.fill("執筆中の原稿")
+        const url = page.url()
+        await page.getByRole("button", {name:"ブログの差分"}).click()
+        const dialog = page.getByRole("dialog", {name:"ブログの差分"})
+        await expect(dialog).toContainText("Git リポジトリが見つかりません")
+        git("init", "-q"); git("add", "."); git("commit", "-qm", "initial")
+        const reload = dialog.getByRole("button", {name:"更新", exact:true})
+        await reload.click()
+        await expect(dialog).toContainText("未コミットの変更はありません")
+        fs.writeFileSync(article, "ブログの原稿を保存\n")
+        git("add", "readme.md")
+        fs.writeFileSync(article, "ブログの原稿を推敲\n")
+        fs.writeFileSync(path.join(directory, "htdocs/index.html"), "<h1>生成した記事</h1>\n")
+        const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64")
+        fs.writeFileSync(path.join(directory, "添付.png"), png)
+        await reload.click()
+        const detail = dialog.getByRole("region", {name:"ファイルの差分"})
+        await expect(detail.locator(".remove")).toContainText("ブログの原稿を保存")
+        await expect(detail.locator(".add")).toContainText("ブログの原稿を推敲")
+        await expect(detail.locator(".add mark")).toHaveText("推敲")
+        await dialog.getByRole("button", {name:/ステージ済み/}).click()
+        await expect(detail.locator(".remove")).toContainText("ブログの原文")
+        await expect(detail.locator(".add")).toContainText("ブログの原稿を保存")
+        await page.setViewportSize({width:320, height:680})
+        await dialog.getByRole("button", {name:/未ステージ/}).click()
+        const picker = dialog.getByLabel("変更ファイルを選択")
+        await picker.selectOption("htdocs/index.html")
+        await expect(detail.locator(".add")).toContainText("<h1>生成した記事</h1>")
+        await expect(detail.getByRole("heading", {name:"生成した記事"})).toHaveCount(0)
+        await picker.selectOption("添付.png")
+        await expect(detail.getByRole("img", {name:"変更後"})).toBeVisible()
+        expect(await detail.locator("img").evaluate(image => image.complete && image.naturalWidth)).toBe(1)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+        await dialog.getByRole("button", {name:"閉じる"}).click()
+        await expect(title).toHaveValue("執筆中の原稿")
+        await expect(page).toHaveURL(url)
+    } finally {
+        await server.stop()
+        fs.rmSync(directory, {recursive:true, force:true})
+    }
+})
+
+test("commits the reviewed files and retries a rejected push from the diff dialog", async ({ page }) => {
+    test.setTimeout(90_000)
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pologen-push-"))
+    const blog = path.join(directory, "blog"), remote = path.join(directory, "remote.git")
+    fs.mkdirSync(blog)
+    fs.mkdirSync(path.join(blog, "htdocs"))
+    fs.copyFileSync("build/e2e-site/config.toml", path.join(blog, "config.toml"))
+    fs.writeFileSync(path.join(blog, ".gitignore"), "/.pologen/\n")
+    const git = (cwd, ...args) => require("node:child_process").execFileSync("git", ["-C", cwd, ...args], {encoding:"utf8"}).trim()
+    git(directory, "init", "--bare", "-q", remote)
+    git(blog, "init", "-q", "-b", "main")
+    for (const [key, value] of Object.entries({"user.name":"Editor", "user.email":"editor@example.invalid",
+        "commit.gpgsign":"false", "core.hooksPath":"/dev/null"})) git(blog, "config", key, value)
+    git(blog, "add", ".")
+    git(blog, "commit", "-qm", "initial")
+    git(blog, "remote", "add", "origin", remote)
+    git(blog, "push", "-qu", "origin", "main")
+    const initial = git(remote, "rev-parse", "main")
+    const server = await startEditor(blog)
+    try {
+        fs.writeFileSync(path.join(blog, "article.md"), "送信する本文\n")
+        fs.writeFileSync(path.join(blog, "later.md"), "手元に残す原稿\n")
+        await page.goto(server.url)
+        await page.getByRole("button", {name:"ブログの差分"}).click()
+        const dialog = page.getByRole("dialog", {name:"ブログの差分"})
+        const file = dialog.getByRole("region", {name:"ファイルの差分"})
+        await expect(file.getByRole("heading")).toHaveText("article.md")
+        await dialog.getByRole("button", {name:"すべてステージ", exact:true}).click()
+        await expect(dialog.getByRole("button", {name:"ステージ済み　2", exact:true})).toHaveAttribute("aria-pressed", "true")
+        await dialog.getByRole("button", {name:/later\.md/}).click()
+        await dialog.getByRole("button", {name:"ステージから外す", exact:true}).click()
+        const message = dialog.getByRole("textbox", {name:"コミットメッセージ"})
+        const submit = dialog.getByRole("button", {name:"コミットして push", exact:true})
+        await expect(dialog).toContainText("main → origin/main")
+        await expect(submit).toBeDisabled()
+        await message.fill("ブログ記事を追加")
+        fs.writeFileSync(path.join(blog, "article.md"), "次の編集\n")
+        // Move the local receiving repository offline without changing the reviewed destination.
+        fs.renameSync(remote, remote + ".offline")
+        await submit.click()
+        await expect(dialog.getByRole("status")).toContainText("手元にコミット済み")
+        const first = git(blog, "rev-parse", "HEAD")
+        expect(git(blog, "show", "HEAD:article.md")).toBe("送信する本文")
+        expect(git(blog, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")).toBe("article.md")
+        fs.renameSync(remote + ".offline", remote)
+        expect(git(remote, "rev-parse", "main")).toBe(initial)
+        // Recovery must also work after the dialog has been closed and reopened.
+        await dialog.getByRole("button", {name:"閉じる"}).click()
+        await page.getByRole("button", {name:"ブログの差分"}).click()
+        await expect(dialog.locator("#diffPushHead")).toContainText(first.slice(0, 8) + "　ブログ記事を追加")
+        await dialog.getByRole("button", {name:"既存のコミットを push"}).click()
+        await expect(dialog.getByRole("status")).toContainText("origin/main に push しました")
+        expect(git(remote, "rev-parse", "main")).toBe(first)
+        await expect(dialog.getByRole("button", {name:"既存のコミットを push"})).toBeHidden()
+        await dialog.getByRole("button", {name:/article\.md/}).click()
+        await dialog.getByRole("button", {name:"このファイルをステージ", exact:true}).click()
+        await message.fill("本文を更新")
+        await submit.click()
+        await expect(dialog.getByRole("status")).toContainText("origin/main に push しました")
+        expect(git(remote, "show", "main:article.md")).toBe("次の編集")
+        expect(git(remote, "rev-list", "--count", "main")).toBe("3")
+        expect(git(blog, "status", "--porcelain")).toBe("?? later.md")
+    } finally {
+        await server.stop()
+        fs.rmSync(directory, {recursive:true, force:true})
+    }
+})

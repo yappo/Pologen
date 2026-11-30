@@ -1,7 +1,7 @@
 @import jp.yappo.pologen.infrastructure.rendering.EntryPageModel
 @param model:EntryPageModel
 <!DOCTYPE html>
-<html lang="${model.site.language}">
+<html lang="${model.site.language}" data-theme="dark">
 <head>
     <meta charset="UTF-8"/>
     <meta name="viewport" content="width=device-width,initial-scale=1"/>
@@ -162,6 +162,7 @@
                         <a href="${model.rssUrl}" class="text-slate-300 hover:text-white transition text-sm">Subscribe</a>
                     </div>
                 </div>
+                @if (model.permalink.isNotEmpty())
                 <div class="card bg-slate-900/60 border border-slate-800">
                     <div class="card-body">
                         <a
@@ -175,6 +176,7 @@
                         </a>
                     </div>
                 </div>
+                @endif
             </aside>
         </div>
     </main>

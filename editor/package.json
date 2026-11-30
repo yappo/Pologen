@@ -1,0 +1,15 @@
+{
+  "private": true,
+  "scripts": {
+    "build": "esbuild app.ts --bundle --minify --legal-comments=inline --target=es2020 --outfile=../build/generated/editor-resources/editor/editor.js"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.8.1",
+    "@codemirror/lang-markdown": "^6.3.3",
+    "@codemirror/language": "^6.11.3",
+    "@codemirror/state": "^6.5.2",
+    "@codemirror/view": "^6.38.1",
+    "@decimalturn/toml-patch": "3.3.4",
+    "esbuild": "0.25.12"
+  }
+}

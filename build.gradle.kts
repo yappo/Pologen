@@ -22,6 +22,8 @@ dependencies {
     testImplementation(kotlin("test"))
     implementation(kotlin("stdlib"))
 
+    implementation("com.google.code.gson:gson:2.11.0")
+
     // App deps
     implementation("org.jetbrains:markdown:0.7.3")
     implementation("org.apache.commons:commons-text:1.15.0")
@@ -58,3 +60,24 @@ tasks.shadowJar {
 kotlin {
     jvmToolchain(21)
 }
+
+val editorSources = layout.projectDirectory.dir("editor")
+val npmCommand = if (System.getProperty("os.name").startsWith("Windows")) listOf("cmd", "/c", "npm") else listOf("npm")
+
+val installEditorDependencies by tasks.registering(Exec::class) {
+    workingDir(editorSources)
+    inputs.files(editorSources.asFileTree.matching { include("package*.json") })
+    outputs.dir(editorSources.dir("node_modules"))
+    commandLine(npmCommand + listOf("ci", "--no-audit", "--no-fund"))
+}
+
+val bundleEditor by tasks.registering(Exec::class) {
+    dependsOn(installEditorDependencies)
+    workingDir(editorSources)
+    inputs.files(editorSources.asFileTree.matching { include("*.ts", "package*.json") })
+    outputs.file(layout.buildDirectory.file("generated/editor-resources/editor/editor.js"))
+    commandLine(npmCommand + listOf("run", "build"))
+}
+
+sourceSets.main { resources.srcDir(layout.buildDirectory.dir("generated/editor-resources")) }
+tasks.processResources { dependsOn(bundleEditor) }

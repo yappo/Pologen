@@ -1,3 +1,8 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Keep the inverted typography palette when a blog loads daisyUI's :root .prose later. */
+:root .prose[class~="prose-invert"] {
+    @apply prose-invert;
+}

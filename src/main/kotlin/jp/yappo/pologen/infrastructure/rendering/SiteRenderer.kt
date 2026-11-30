@@ -23,14 +23,16 @@ class SiteRenderer : SiteWriter {
 
     override fun renderEntries(configuration: Configuration, entries: List<Entry>) {
         entries.filter { it.needsRender }.forEach { entry ->
-            val recentEntries = buildRecentEntries(configuration, entries, entry.urlPath)
-            val relatedEntries = buildRelatedEntries(configuration, entries, entry)
-            val content = Templates.renderEntry(configuration, entry, recentEntries, relatedEntries)
+            val content = renderEntryPage(configuration, entry, entries)
             writeFile(entry.filePath.parent.resolve("index.html"), content)
         }
         val renderedCount = entries.count { it.needsRender }
         println("Created $renderedCount entries; reused ${entries.size - renderedCount} unchanged entries.")
     }
+
+    fun renderEntryPage(configuration: Configuration, entry: Entry, entries: List<Entry>): String =
+        Templates.renderEntry(configuration, entry, buildRecentEntries(configuration, entries, entry.urlPath),
+            buildRelatedEntries(configuration, entries, entry))
 
     override fun renderIndex(configuration: Configuration, indexHtmlPath: Path, entries: List<Entry>) {
         val recentEntries = buildRecentEntries(configuration, entries, currentUrlPath = null)

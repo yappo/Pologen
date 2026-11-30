@@ -17,6 +17,7 @@ class MarkdownImageProcessor {
         entryDir: Path,
         config: ImagesConfig,
         previousImages: List<EntryImageMeta> = emptyList(),
+        findSource: (String) -> Path? = { entryDir.resolve(it).normalize() },
     ): ProcessedMarkdown {
         val replacements = mutableMapOf<String, String>()
         val images = mutableListOf<EntryImageMeta>()
@@ -30,8 +31,8 @@ class MarkdownImageProcessor {
                 return@replace matchResult.value
             }
 
-            val sourcePath = entryDir.resolve(relativeSource).normalize()
-            if (!sourcePath.isRegularFile()) {
+            val sourcePath = findSource(relativeSource)
+            if (sourcePath == null || !sourcePath.isRegularFile()) {
                 println("Image not found, skipping: $sourcePath")
                 return@replace matchResult.value
             }
@@ -41,7 +42,7 @@ class MarkdownImageProcessor {
             val extension = originalName.substringAfterLast('.', "jpg").ifBlank { "jpg" }
             val destFull = entryDir.resolve("$baseName-full.$extension")
             val destThumb = entryDir.resolve("$baseName-thumb.$extension")
-            val sourcePathText = sourcePath.relativeTo(entryDir).toString().replace(File.separatorChar, '/')
+            val sourcePathText = entryDir.resolve(relativeSource).normalize().relativeTo(entryDir).toString().replace(File.separatorChar, '/')
             val sourceSha256 = sha256Hex(sourcePath)
             val previous = previousImages.firstOrNull {
                 it.sourcePath == sourcePathText &&
