@@ -146,7 +146,7 @@ internal class EditorRoutes(
         require(http.requestMethod == "GET")
         val path = http.requestURI.path
         when {
-            path == "/editor.css" -> http.resource("editor/editor.css", mime(path))
+            path in setOf("/editor.css", "/preview-scroll.js") -> http.resource("editor$path", mime(path))
             path == "/view" -> {
                 val post = http.optionalQuery("article")
                 val page = if (post == null) site.paths.indexHtml else inside(site.root, Path.of(post).resolve("index.html").toString())
@@ -161,6 +161,7 @@ internal class EditorRoutes(
                     val preview = Jsoup.parse(site.preview(id))
                     preview.outputSettings().prettyPrint(false)
                     attachLocalFeed(preview, preview = true)
+                    preview.body().appendElement("script").attr("src", "/preview-scroll.js")
                     http.page(preview.outerHtml())
                 } else http.asset(site.previewAsset(id, rest) ?: throw NoSuchFileException(rest))
             }

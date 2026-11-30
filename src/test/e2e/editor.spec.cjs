@@ -175,6 +175,55 @@ test("write, resume, preview and apply an article from the local blog", async ({
     }
 })
 
+test("editing Markdown keeps both panes at their own scroll position", async ({page}) => {
+    test.setTimeout(90_000)
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pologen-preview-scroll-"))
+    const post = path.join(directory, "htdocs/long")
+    fs.mkdirSync(post, {recursive:true})
+    fs.copyFileSync("build/e2e-site/config.toml", path.join(directory, "config.toml"))
+    const paragraphs = Array.from({length:160}, (_, i) => "原稿の段落 " + i)
+    fs.writeFileSync(path.join(post, "index.md"), ["title: 長い記事", ...paragraphs, '<div id="embed"></div>'].join("\n\n"))
+    const server = await startEditor(directory)
+    try {
+        await page.goto(server.url + "?article=long")
+        await page.getByRole("button", {name:"この記事を編集"}).click()
+        await clickAndWaitForRender(page, "プレビュー", "/preview/")
+        const preview = page.frameLocator("#proof")
+        await expect(preview.getByText("原稿の段落 159", {exact:true})).toBeAttached()
+        const paper = page.locator("#paper")
+        await paper.evaluate(el => el.scrollTop = 950)
+        await paper.click({position:{x:110, y:240}})
+        await expect(page.getByRole("textbox", {name:"記事本文"})).toBeFocused()
+        const editorY = await paper.evaluate(el => el.scrollTop)
+        expect(editorY).toBeGreaterThan(0)
+        for (const [marker, previewY] of [["追記A", 2200], ["追記B", 3500], ["追記C", 0]]) {
+            await preview.locator("body").evaluate((_, y) => window.scrollTo(0, y), previewY)
+            await page.keyboard.insertText(marker)
+            await expect(preview.locator("article p").filter({hasText:marker})).toBeAttached()
+            await expect(page.getByRole("textbox", {name:"記事本文"})).toBeFocused()
+            expect(await paper.evaluate(el => el.scrollTop)).toBe(editorY)
+            await expect.poll(() => preview.locator("body").evaluate(() => window.scrollY)).toBe(previewY)
+        }
+
+        // A media embed can leave the document too short to restore the old position at first.
+        const embed = preview.locator("#embed")
+        const expand = el => { el.style.height = "2400px" }
+        await embed.evaluate(expand)
+        const nearBottom = await embed.evaluate(() => {
+            window.scrollTo(0, document.scrollingElement.scrollHeight - innerHeight - 100)
+            return window.scrollY
+        })
+        await page.keyboard.insertText("追記D")
+        await expect(preview.locator("article p").filter({hasText:"追記D"})).toBeAttached()
+        expect(await embed.evaluate(() => document.scrollingElement.scrollHeight - innerHeight)).toBeLessThan(nearBottom)
+        await embed.evaluate(expand)
+        await expect.poll(() => embed.evaluate(() => window.scrollY)).toBe(nearBottom)
+    } finally {
+        await server.stop()
+        fs.rmSync(directory, {recursive:true, force:true})
+    }
+})
+
 test("a draft reopened after a failed build confirms its reserved path before retrying", async ({ page }) => {
     test.setTimeout(90_000)
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pologen-publish-retry-"))
