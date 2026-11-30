@@ -30,7 +30,7 @@
             <button id="preview" class="preview-toggle" aria-pressed="false" aria-controls="proof">
                 <span class="split-icon" aria-hidden="true"></span><span class="preview-label">プレビュー</span><span class="back-label">編集に戻る</span>
             </button>
-            <button id="publish" class="primary">記事生成<span aria-hidden="true">→</span></button>
+            <button id="publish" class="primary" aria-haspopup="dialog" aria-controls="destination">記事生成<span aria-hidden="true">→</span></button>
         </nav>
     </header>
     <p id="rebuildStatus" role="status" hidden></p>
@@ -130,17 +130,19 @@
         <div id="draftList"></div>
         <p id="drawerError" class="dialog-error" role="alert" hidden></p>
     </dialog>
-    <dialog id="destination" aria-labelledby="destinationTitle">
+    <dialog id="destination" aria-labelledby="destinationTitle" aria-describedby="publishDescription">
         <form id="publishForm">
-            <h2 id="destinationTitle">記事生成</h2>
-            <p class="publish-title" id="publishTitle"></p>
-            <label for="urlDate">URL の日付</label>
-            <input id="urlDate" type="date" min="0001-01-01" max="9999-12-31" required>
-            <label for="slug">URL に使う記事名</label>
-            <input id="slug" required pattern="[\p{L}\p{N}_\-][\p{L}\p{N}._\-]*" title="文字・数字・ハイフン・アンダースコアが使えます。途中にはピリオドも使えます。" placeholder="yappod-rfc10080-support" autocapitalize="none" spellcheck="false">
+            <h2 id="destinationTitle">この記事を生成しますか？</h2>
+            <p class="publish-title" id="publishDescription">「<strong id="publishTitle"></strong>」の下書きを記事に反映し、手元のブログと RSS を更新します。</p>
+            <fieldset id="newArticlePath">
+                <label for="urlDate">URL の日付</label>
+                <input id="urlDate" type="date" min="0001-01-01" max="9999-12-31" required>
+                <label for="slug">URL に使う記事名</label>
+                <input id="slug" required pattern="[\p{L}\p{N}_\-][\p{L}\p{N}._\-]*" title="文字・数字・ハイフン・アンダースコアが使えます。途中にはピリオドも使えます。" placeholder="yappod-rfc10080-support" autocapitalize="none" spellcheck="false">
+            </fieldset>
             <code id="publishPath"></code>
             <p id="publishError" class="dialog-error" role="alert" hidden></p>
-            <div class="actions"><button type="button" id="cancel">戻る</button><button class="primary">生成する</button></div>
+            <div class="actions"><button type="button" id="cancel">キャンセル</button><button type="submit" class="primary">生成する</button></div>
         </form>
     </dialog>
 </body>

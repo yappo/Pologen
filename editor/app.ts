@@ -203,9 +203,12 @@ function startWriting() {
         if (!proof.hidden) { await flush(); refreshPreview() }
     })
     const destination = $<HTMLDialogElement>("destination")
-    const urlPath = () => urlDate.value.replace(/-/g, "/") + "/" + slug.value
+    const pathFields = $<HTMLFieldSetElement>("newArticlePath")
+    const fixedPath = () => draft.article ?? draft.destination
+    const urlPath = (name = slug.value) => fixedPath() ?? (urlDate.value.replace(/-/g, "/") + "/" + name)
     function updatePath() {
-        $("publishPath").textContent = "/" + urlPath() + (slug.value ? "" : "記事名")
+        pathFields.hidden = pathFields.disabled = fixedPath() != null
+        $("publishPath").textContent = "/" + urlPath(slug.value || "記事名")
         $("publishError").hidden = true
     }
     urlDate.oninput = slug.oninput = updatePath
@@ -215,12 +218,12 @@ function startWriting() {
             title.focus()
             throw new Error("タイトルを入力してください")
         }
-        if (draft.article != null || draft.destination != null) return publish(draft.article ?? draft.destination)
-        if (!urlDate.value) urlDate.value = (await api("suggest")).date
+        if (fixedPath() == null && !urlDate.value) urlDate.value = (await api("suggest")).date
         $("publishTitle").textContent = title.value
         updatePath()
         destination.showModal()
-        slug.focus()
+        if (pathFields.hidden) $("cancel").focus()
+        else slug.focus()
     })
     $("cancel").onclick = () => destination.close()
     destination.oncancel = e => { if (busy) e.preventDefault() }
@@ -235,10 +238,9 @@ function startWriting() {
         } catch (error) {
             // A failed build may already have reserved the destination for a retry.
             const latest = await api("draft", {id: draft.id}).catch(() => null)
-            if (latest?.destination) {
+            if (latest?.destination != null) {
                 draft.destination = latest.destination
-                urlDate.disabled = slug.disabled = true
-                $("publishPath").textContent = "/" + latest.destination
+                updatePath()
             }
             $("publishError").textContent = error.message
             $("publishError").hidden = false

@@ -171,6 +171,7 @@ dialog h2 { margin: 0; font-size: 1.25rem; letter-spacing: -.025em; }
 .discard { flex: none; color: var(--accent); }
 .dialog-error { color: #863a28; overflow-wrap: anywhere; }
 .publish-title { margin: 10px 0 25px; color: var(--muted); overflow-wrap: anywhere; }
+#newArticlePath { margin: 0; padding: 0; border: 0; min-width: 0; }
 #publishForm label { font-size: .85rem; font-weight: 600; }
 #publishForm input { display: block; width: 100%; margin: 6px 0 14px; padding: 10px; border: 1px solid #aaa69d; border-radius: 6px; background: white; color: var(--ink); font-family: ui-monospace, monospace; }
 #publishPath { display: block; color: var(--muted); font-size: .8rem; line-height: 1.6; margin: 8px 0 24px; overflow-wrap: anywhere; }
