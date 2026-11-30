@@ -21,6 +21,17 @@ async function startEditor(directory) {
     return {url, stop: async () => { proc.kill(); await exited }}
 }
 
+async function clickAndWaitForRender(page, buttonName, pathPrefix) {
+    // A fresh editor JVM compiles the Kotlin templates on its first render.
+    // Wait for that HTTP operation before checking what Chromium displays.
+    const url = new URL(pathPrefix, page.url()).href
+    const [response] = await Promise.all([
+        page.waitForResponse(response => response.url().startsWith(url), {timeout: 30_000}),
+        page.getByRole("button", {name: buttonName, exact: true}).click(),
+    ])
+    if (!response.ok()) throw new Error(`Rendering ${response.url()} returned ${response.status()}: ${await response.text()}`)
+}
+
 async function expectArticlePalette(frame) {
     await expect(frame.locator("body")).toHaveCSS("background-color", "rgb(2, 6, 23)")
     await expect(frame.locator(".prose p").first()).toHaveCSS("color", "rgb(209, 213, 219)")
@@ -62,7 +73,7 @@ test("write, resume, preview and apply an article from the local blog", async ({
         await expect(body).toContainText("本文")
         await page.getByRole("button", { name: "見出し", exact: true }).click()
         await expect(body).toBeFocused()
-        await page.getByRole("button", { name: "プレビュー" }).click()
+        await clickAndWaitForRender(page, "プレビュー", "/preview/")
         const proof = page.frameLocator("#proof")
         await expect(proof.getByRole("heading", { name: longTitle })).toBeVisible()
         expect(await title.evaluate(el =>
@@ -94,7 +105,7 @@ test("write, resume, preview and apply an article from the local blog", async ({
         await slug.fill("yappod-rfc10080-support")
         const postPath = "2026/07/24/yappod-rfc10080-support"
         await expect(page.locator("#publishPath")).toHaveText("/" + postPath)
-        await page.getByRole("button", { name: "生成する" }).click()
+        await clickAndWaitForRender(page, "生成する", "/api/publish")
         await expect(page.frameLocator("#site").getByRole("heading", { name: "テスト記事" })).toBeVisible()
         await expectArticlePalette(page.frameLocator("#site"))
         const published = path.join(documentRoot, postPath, "index.md")
@@ -153,7 +164,7 @@ test("all blog settings apply to the current draft, other tabs and generated fil
         const body = page.getByRole("textbox", { name: "記事本文" })
         await body.fill("書きかけの本文")
         const draftUrl = page.url()
-        await page.getByRole("button", { name: "プレビュー" }).click()
+        await clickAndWaitForRender(page, "プレビュー", "/preview/")
         const preview = page.frameLocator("#proof")
         await expect(preview.locator("article h1")).toHaveText("書きかけの原稿")
         await page.getByRole("button", { name: "ブログ設定" }).click()
