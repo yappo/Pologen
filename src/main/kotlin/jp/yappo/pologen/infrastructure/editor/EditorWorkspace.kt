@@ -4,23 +4,29 @@ import com.google.gson.Gson
 import jp.yappo.pologen.application.SiteBuildPaths
 import jp.yappo.pologen.domain.config.Configuration
 import jp.yappo.pologen.domain.config.EntryImageMeta
-import jp.yappo.pologen.infrastructure.config.ConfigurationLoader
 import jp.yappo.pologen.domain.model.Entry
+import jp.yappo.pologen.domain.support.convertToRssDateTimeFormat
 import jp.yappo.pologen.domain.support.currentDateTimeInJST
 import jp.yappo.pologen.domain.support.sha256Hex
 import jp.yappo.pologen.domain.support.stripHtml
+import jp.yappo.pologen.infrastructure.config.ConfigurationLoader
+import jp.yappo.pologen.infrastructure.markdown.ArticleSource
 import jp.yappo.pologen.infrastructure.markdown.EntryMetaStore
 import jp.yappo.pologen.infrastructure.markdown.MarkdownImageProcessor
 import jp.yappo.pologen.infrastructure.rendering.SiteRenderer
-import jp.yappo.pologen.infrastructure.markdown.ArticleSource
-import jp.yappo.pologen.domain.support.convertToRssDateTimeFormat
+import jp.yappo.pologen.infrastructure.util.articleImagePath
+import jp.yappo.pologen.infrastructure.util.confinedPath
+import jp.yappo.pologen.infrastructure.util.isPrivateSiteComponent
 import java.net.URI
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
@@ -59,14 +65,7 @@ internal fun atomicWrite(file: Path, text: String) {
 
 internal fun inside(root: Path, relative: String): Path {
     require(!Path.of(relative).isAbsolute && relative.split('/').none { it == ".." } && '\\' !in relative)
-    val path = root.resolve(relative).normalize()
-    require(path.startsWith(root))
-    var current = root
-    for (part in root.relativize(path)) {
-        current = current.resolve(part)
-        require(!Files.isSymbolicLink(current)) { "シンボリックリンクは使用できません" }
-    }
-    return path
+    return requireNotNull(confinedPath(root, Path.of(relative))) { "シンボリックリンクは使用できません" }
 }
 
 internal class EditorWorkspace(
@@ -93,6 +92,15 @@ internal class EditorWorkspace(
         val state = if (base.startsWith(root) || Files.exists(homeStorage)) homeStorage else inside(base, storageName)
         require(!state.startsWith(root)) { "下書き保存先が公開ディレクトリ内です" }
         storage = Files.createDirectories(state)
+        if (Files.getFileAttributeView(storage, PosixFileAttributeView::class.java) != null) {
+            Files.setPosixFilePermissions(storage, PosixFilePermissions.fromString("rwx------"))
+        }
+        // Blog repositories need no extra Git configuration to keep new drafts private.
+        try {
+            Files.writeString(storage.resolve(".gitignore"), "*\n", CREATE_NEW)
+        } catch (_: FileAlreadyExistsException) {
+            // Preserve the existing ignore file when reopening a workspace.
+        }
     }
 
     fun settingsDocument(): SettingsDocument {
@@ -150,6 +158,7 @@ internal class EditorWorkspace(
 
     fun articles(): List<ArticleLink> = Files.walk(root).use { files ->
         files.filter { it.fileName.toString() == "index.md" && Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
+            .filter { path -> root.relativize(path).none { isPrivateSiteComponent(it.toString()) } }
             .map { file ->
                 val title = Files.newBufferedReader(file).use { it.readLine().orEmpty() }
                 ArticleLink(root.relativize(file.parent).toString(), ArticleSource.title(title))
@@ -157,7 +166,7 @@ internal class EditorWorkspace(
     }
 
     private fun folder(id: String): Path = inside(storage, UUID.fromString(id).toString())
-    private fun file(id: String) = folder(id).resolve("draft.json")
+    private fun file(id: String) = inside(folder(id), "draft.json")
     fun read(id: String): Draft = try {
         json.fromJson(Files.readString(file(id)), Draft::class.java)
     } catch (_: NoSuchFileException) {
@@ -189,6 +198,7 @@ internal class EditorWorkspace(
 
     fun open(article: String?): Draft {
         val source = article?.let {
+            require(it.split('/').none(::isPrivateSiteComponent))
             drafts().asSequence().filter { draft -> draft.article == article }.map { read(it.id) }
                 .firstOrNull { draft -> draft.sourceRoot == null || draft.sourceRoot == root.toString() }?.let { return it }
             Files.readString(inside(root, it).resolve("index.md").also { file -> require(!Files.isSymbolicLink(file)) })
@@ -215,23 +225,24 @@ internal class EditorWorkspace(
             else -> error("JPEG・PNG・GIF 画像を選んでください")
         }
         val name = "photo-${UUID.randomUUID()}.$ext"
-        Files.write(Files.createDirectories(folder(id).resolve("images")).resolve(name), bytes)
+        Files.write(Files.createDirectories(inside(folder(id), "images")).resolve(name), bytes)
         return name
     }
 
     private fun imageSource(draft: Draft, relative: String): Path? {
-        val staged = inside(folder(draft.id).resolve("images"), relative)
-        if (Files.isRegularFile(staged)) return staged
+        val images = inside(folder(draft.id), "images")
+        val staged = articleImagePath(images, images, relative)
+        if (staged != null && Files.isRegularFile(staged)) return staged
         val article = draft.article ?: return null
-        val path = inside(draft.sourceRoot?.let(Path::of) ?: root, Path.of(article).resolve(relative).toString())
-        return path.takeIf(Files::isRegularFile)
+        val originalRoot = draft.sourceRoot?.let(Path::of) ?: root
+        return articleImagePath(originalRoot, inside(originalRoot, article), relative)?.takeIf(Files::isRegularFile)
     }
 
     fun preview(id: String): String {
         val draft = read(id)
         val article = ArticleSource.parse(draft.source.lines())
         val body = article.body
-        val output = Files.createDirectories(folder(id).resolve("preview"))
+        val output = Files.createDirectories(inside(folder(id), "preview"))
         val rendered = MarkdownImageProcessor().process(body, output, settings.images, imageCache[id].orEmpty()) {
             runCatching { imageSource(draft, it) }.getOrNull()
         }
@@ -262,7 +273,7 @@ internal class EditorWorkspace(
 
     fun previewAsset(id: String, relative: String): Path? {
         val draft = read(id)
-        return inside(folder(id).resolve("preview"), relative).takeIf(Files::isRegularFile) ?: imageSource(draft, relative)
+        return inside(inside(folder(id), "preview"), relative).takeIf(Files::isRegularFile) ?: imageSource(draft, relative)
     }
 
     fun publish(id: String, revision: Long, path: String): String {
@@ -293,9 +304,9 @@ internal class EditorWorkspace(
         // Record the destination before touching the site so a failed build can be retried.
         store(draft.copy(destination = target, pendingHash = sha256Hex(draft.source), sourceRoot = root.toString()))
         Files.createDirectories(dir)
-        val uploads = folder(id).resolve("images")
+        val uploads = inside(folder(id), "images")
         if (Files.isDirectory(uploads)) Files.list(uploads).use { files ->
-            files.filter { it.fileName.toString() in draft.source }.forEach {
+            files.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) && it.fileName.toString() in draft.source }.forEach {
                 val dest = inside(dir, it.fileName.toString())
                 if (Files.exists(dest)) {
                     require(Files.mismatch(it, dest) == -1L) { "同名の画像が既に存在します" }

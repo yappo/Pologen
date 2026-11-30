@@ -5,6 +5,8 @@ import jp.yappo.pologen.domain.config.Configuration
 import jp.yappo.pologen.domain.model.Entry
 import jp.yappo.pologen.domain.model.relatedArticles
 import jp.yappo.pologen.domain.support.resolveDocumentUrl
+import jp.yappo.pologen.infrastructure.util.confinedPath
+import jp.yappo.pologen.infrastructure.util.writeGeneratedFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -14,7 +16,7 @@ import kotlin.io.path.exists
 class SiteRenderer : SiteWriter {
 
     override fun copyAssets(outputRoot: Path) {
-        val assetsDir = outputRoot.resolve("assets")
+        val assetsDir = requireNotNull(confinedPath(outputRoot, Path.of("assets"))) { "Invalid assets directory" }
         if (!assetsDir.exists()) {
             assetsDir.createDirectories()
         }
@@ -59,7 +61,7 @@ class SiteRenderer : SiteWriter {
         writeFile(tagOutputRoot.resolve("index.html"), Templates.renderTagIndex(configuration, entriesByTag))
         entriesByTag.forEach { (tag, taggedEntries) ->
             writeFile(
-                tagOutputRoot.resolve(tagSlug(tag)).resolve("index.html"),
+                requireNotNull(confinedPath(tagOutputRoot, Path.of(tagSlug(tag)))) { "Invalid tag directory" }.resolve("index.html"),
                 Templates.renderTag(configuration, tag, taggedEntries),
             )
         }
@@ -79,8 +81,7 @@ class SiteRenderer : SiteWriter {
     }
 
     private fun writeFile(path: Path, content: String) {
-        path.parent?.createDirectories()
-        Files.writeString(path, content)
+        writeGeneratedFile(path) { Files.writeString(it, content) }
         println("Created: ${path.toAbsolutePath()}")
     }
 

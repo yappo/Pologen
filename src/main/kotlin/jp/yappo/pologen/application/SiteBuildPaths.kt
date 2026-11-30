@@ -1,6 +1,7 @@
 package jp.yappo.pologen.application
 
 import jp.yappo.pologen.domain.config.Configuration
+import jp.yappo.pologen.infrastructure.util.confinedPath
 import java.nio.file.Path
 
 data class SiteBuildPaths(
@@ -16,25 +17,32 @@ data class SiteBuildPaths(
         fun resolve(configPath: Path, configuration: Configuration): SiteBuildPaths {
             val configFile = configPath.toAbsolutePath().normalize()
             val configBaseDir = configFile.parent ?: Path.of(".").toAbsolutePath().normalize()
+            val documentRoot = configBaseDir.resolve(configuration.paths.documentRoot).normalize()
+            fun publicOutput(relative: String) = requireNotNull(confinedPath(documentRoot, Path.of(relative))) {
+                "Output must stay inside the document root: $relative"
+            }
+            fun configuredOutput(value: String): Path {
+                val path = configBaseDir.resolve(value).normalize()
+                val base = when {
+                    path.startsWith(documentRoot) -> documentRoot
+                    path.startsWith(configBaseDir) -> configBaseDir
+                    else -> return path
+                }
+                return requireNotNull(confinedPath(base, base.relativize(path))) { "Invalid output path: $path" }
+            }
             return SiteBuildPaths(
                 configFile = configFile,
                 configBaseDir = configBaseDir,
-                documentRoot = configBaseDir.resolve(configuration.paths.documentRoot).normalize(),
-                indexHtml = configBaseDir.resolve(configuration.paths.indexHtml).normalize(),
-                feedXml = configBaseDir.resolve(configuration.paths.feedXml).normalize(),
+                documentRoot = documentRoot,
+                indexHtml = configuredOutput(configuration.paths.indexHtml),
+                feedXml = configuredOutput(configuration.paths.feedXml),
                 archiveHtml = if (configuration.archive.enabled) {
-                    configBaseDir.resolve(configuration.paths.documentRoot)
-                        .normalize()
-                        .resolve(configuration.archive.output)
-                        .normalize()
+                    publicOutput(configuration.archive.output)
                 } else {
                     null
                 },
                 tagOutputRoot = if (configuration.tags.enabled) {
-                    configBaseDir.resolve(configuration.paths.documentRoot)
-                        .normalize()
-                        .resolve(configuration.tags.output)
-                        .normalize()
+                    publicOutput(configuration.tags.output)
                 } else {
                     null
                 },

@@ -2,9 +2,9 @@ package jp.yappo.pologen.infrastructure.markdown
 
 import jp.yappo.pologen.application.port.EntrySource
 import jp.yappo.pologen.domain.config.Configuration
-import jp.yappo.pologen.domain.config.SidebarConfig
 import jp.yappo.pologen.domain.config.EntryImageMeta
 import jp.yappo.pologen.domain.config.EntryMeta
+import jp.yappo.pologen.domain.config.SidebarConfig
 import jp.yappo.pologen.domain.model.Entry
 import jp.yappo.pologen.domain.model.TaggedArticle
 import jp.yappo.pologen.domain.model.relatedArticles
@@ -14,8 +14,11 @@ import jp.yappo.pologen.domain.support.resolveDocumentUrl
 import jp.yappo.pologen.domain.support.sha256Hex
 import jp.yappo.pologen.domain.support.stripHtml
 import jp.yappo.pologen.domain.support.truncateSummary
+import jp.yappo.pologen.infrastructure.util.articleImagePath
+import jp.yappo.pologen.infrastructure.util.isPrivateSiteComponent
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.time.ZoneId
 import java.util.Comparator
@@ -56,23 +59,23 @@ class MarkdownService(
                 }
             })
             val fingerprint = if (draft.markdown.contains("![")) imageRenderConfigSha256 else renderConfigSha256
-            if (canReuse(draft, conf, fingerprint, navigationSha256)) {
+            if (canReuse(draft, rootDirPath, conf, fingerprint, navigationSha256)) {
                 reuseEntry(draft, conf)
             } else {
-                loadMarkdown(conf, draft, configBaseDir, fingerprint, navigationSha256)
+                loadMarkdown(conf, draft, rootDirPath, configBaseDir, fingerprint, navigationSha256)
             }
         }
     }
 
     private fun discoverMarkdownFiles(dirPath: Path): List<Path> = buildList {
         val indexMdFile = dirPath.resolve("index.md")
-        if (indexMdFile.isRegularFile()) {
+        if (indexMdFile.isRegularFile(NOFOLLOW_LINKS)) {
             add(indexMdFile)
         }
         Files.list(dirPath).use { children ->
             children
                 .sorted(Comparator.reverseOrder())
-                .filter(Files::isDirectory)
+                .filter { Files.isDirectory(it, NOFOLLOW_LINKS) && !isPrivateSiteComponent(it.fileName.toString()) }
                 .forEach { child -> addAll(discoverMarkdownFiles(child)) }
         }
     }
@@ -101,6 +104,7 @@ class MarkdownService(
 
     private fun canReuse(
         draft: EntryDraft,
+        root: Path,
         conf: Configuration,
         renderConfigSha256: String,
         navigationSha256: String,
@@ -115,25 +119,25 @@ class MarkdownService(
             meta.summary == null ||
             meta.indexSummary == null ||
             meta.tags != draft.tags ||
-            !draft.filePath.parent.resolve("index.html").isRegularFile()
+            !draft.filePath.parent.resolve("index.html").isRegularFile(NOFOLLOW_LINKS)
         ) {
             return false
         }
-        if (conf.ogp.enabled && !draft.filePath.parent.resolve("ogp.png").isRegularFile()) {
+        if (conf.ogp.enabled && !draft.filePath.parent.resolve("ogp.png").isRegularFile(NOFOLLOW_LINKS)) {
             return false
         }
         if (draft.markdown.contains("![") && meta.images.isEmpty()) {
             return false
         }
-        return meta.images.all { imageCacheIsValid(draft.filePath.parent, it) }
+        return meta.images.all { imageCacheIsValid(root, draft.filePath.parent, it) }
     }
 
-    private fun imageCacheIsValid(entryDir: Path, image: EntryImageMeta): Boolean {
-        val source = entryDir.resolve(image.sourcePath).normalize()
+    private fun imageCacheIsValid(root: Path, entryDir: Path, image: EntryImageMeta): Boolean {
+        val source = articleImagePath(root, entryDir, image.sourcePath) ?: return false
         return source.isRegularFile() &&
             sha256Hex(source) == image.sourceSha256 &&
-            entryDir.resolve(image.fullPath).isRegularFile() &&
-            entryDir.resolve(image.thumbPath).isRegularFile()
+            articleImagePath(entryDir, entryDir, image.fullPath)?.isRegularFile() == true &&
+            articleImagePath(entryDir, entryDir, image.thumbPath)?.isRegularFile() == true
     }
 
     private fun reuseEntry(draft: EntryDraft, conf: Configuration): Entry {
@@ -163,6 +167,7 @@ class MarkdownService(
     private fun loadMarkdown(
         conf: Configuration,
         draft: EntryDraft,
+        root: Path,
         configBaseDir: Path,
         renderConfigSha256: String,
         navigationSha256: String,
@@ -172,7 +177,7 @@ class MarkdownService(
             draft.filePath.parent,
             conf.images,
             draft.existingMeta?.images.orEmpty(),
-        )
+        ) { articleImagePath(root, draft.filePath.parent, it) }
         val html = renderedMarkdown.html
         val body = stripHtml(html)
         val indexSummary = if (body.length > 140) body.take(140) + "..." else body

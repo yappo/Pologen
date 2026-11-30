@@ -1,6 +1,8 @@
 package jp.yappo.pologen.infrastructure.ogp
 
 import jp.yappo.pologen.domain.config.OgpConfig
+import jp.yappo.pologen.infrastructure.image.checkImageDimensions
+import jp.yappo.pologen.infrastructure.image.readImage
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Font
@@ -38,6 +40,7 @@ object OGPGenerator {
         val bodyColor = parseColor(conf.bodyColor, Color(0xE5, 0xE7, 0xEB))
         val accentColor = parseColor(conf.accentColor, Color(0xF9, 0x73, 0x16))
 
+        checkImageDimensions(width, height)
         val image = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
         val g = image.createGraphics()
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
@@ -247,7 +250,7 @@ object OGPGenerator {
         if (!path.isRegularFile()) return null
         if (cachedAuthorIconPath == path && cachedAuthorIcon != null) return cachedAuthorIcon
         return try {
-            ImageIO.read(path.toFile())?.also {
+            readImage(path)?.also {
                 cachedAuthorIconPath = path
                 cachedAuthorIcon = it
             }

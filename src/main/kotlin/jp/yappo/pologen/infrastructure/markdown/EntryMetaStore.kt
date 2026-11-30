@@ -1,15 +1,15 @@
 package jp.yappo.pologen.infrastructure.markdown
 
 import com.akuleshov7.ktoml.file.TomlFileWriter
-import jp.yappo.pologen.domain.config.EntryMeta
 import jp.yappo.pologen.domain.config.EntryImageMeta
+import jp.yappo.pologen.domain.config.EntryMeta
 import jp.yappo.pologen.domain.model.TocEntry
 import jp.yappo.pologen.domain.support.sha256Hex
 import jp.yappo.pologen.infrastructure.config.TomlReaders
-import java.nio.file.Path
+import jp.yappo.pologen.infrastructure.util.writeGeneratedFile
 import java.nio.file.Files
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.StandardCopyOption
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
 import java.time.Clock
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -99,12 +99,13 @@ class EntryMetaStore(
 
         return EntryMetaState(
             meta = meta,
-            entryChanged = derivedTextChanged || existingMeta?.renderConfigSha256 != renderConfigSha256,
+            entryChanged = derivedTextChanged || existingMeta.renderConfigSha256 != renderConfigSha256,
         )
     }
 
     fun read(metaFilePath: Path): EntryMeta? {
-        if (!metaFilePath.isRegularFile()) {
+        require(!Files.isSymbolicLink(metaFilePath)) { "Metadata must not be a symbolic link: $metaFilePath" }
+        if (!metaFilePath.isRegularFile(NOFOLLOW_LINKS)) {
             return null
         }
         return try {
@@ -120,22 +121,8 @@ class EntryMetaStore(
     private fun currentDateTimeInJst(): String = LocalDateTime.now(clock).format(METADATA_DATE_FORMAT)
 
     private fun writeAtomically(metaFilePath: Path, meta: EntryMeta) {
-        val absolutePath = metaFilePath.toAbsolutePath()
-        val temporaryPath = absolutePath.resolveSibling(".${absolutePath.fileName}.tmp")
-        try {
+        writeGeneratedFile(metaFilePath) { temporaryPath ->
             writer.encodeToFile(EntryMeta.serializer(), meta, temporaryPath.toString())
-            try {
-                Files.move(
-                    temporaryPath,
-                    absolutePath,
-                    StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE,
-                )
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(temporaryPath, absolutePath, StandardCopyOption.REPLACE_EXISTING)
-            }
-        } finally {
-            Files.deleteIfExists(temporaryPath)
         }
     }
 
@@ -145,7 +132,7 @@ class EntryMetaStore(
     }
 }
 
-internal const val ENTRY_CACHE_VERSION: Int = 2
+internal const val ENTRY_CACHE_VERSION: Int = 3
 
 data class EntryMetaState(
     val meta: EntryMeta,
