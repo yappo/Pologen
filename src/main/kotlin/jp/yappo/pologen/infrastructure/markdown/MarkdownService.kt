@@ -14,14 +14,13 @@ import jp.yappo.pologen.domain.support.resolveDocumentUrl
 import jp.yappo.pologen.domain.support.sha256Hex
 import jp.yappo.pologen.domain.support.stripHtml
 import jp.yappo.pologen.domain.support.truncateSummary
+import jp.yappo.pologen.infrastructure.config.requiredTemplateNames
 import jp.yappo.pologen.infrastructure.util.articleImagePath
-import jp.yappo.pologen.infrastructure.util.isPrivateSiteComponent
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.time.ZoneId
-import java.util.Comparator
 import kotlin.io.path.isRegularFile
 
 class MarkdownService(
@@ -35,7 +34,7 @@ class MarkdownService(
 
     fun collectEntries(conf: Configuration, rootDirPath: Path, dirPath: Path, configBaseDir: Path): List<Entry> {
         val newEntryPublishDate = currentDateTimeInJST()
-        val drafts = discoverMarkdownFiles(dirPath).map { filePath ->
+        val drafts = discoverArticleFiles(dirPath).map { filePath ->
             createDraft(rootDirPath, filePath, newEntryPublishDate)
         }
         val customTemplate = conf.templates.directory != null
@@ -64,19 +63,6 @@ class MarkdownService(
             } else {
                 loadMarkdown(conf, draft, rootDirPath, configBaseDir, fingerprint, navigationSha256)
             }
-        }
-    }
-
-    private fun discoverMarkdownFiles(dirPath: Path): List<Path> = buildList {
-        val indexMdFile = dirPath.resolve("index.md")
-        if (indexMdFile.isRegularFile(NOFOLLOW_LINKS)) {
-            add(indexMdFile)
-        }
-        Files.list(dirPath).use { children ->
-            children
-                .sorted(Comparator.reverseOrder())
-                .filter { Files.isDirectory(it, NOFOLLOW_LINKS) && !isPrivateSiteComponent(it.fileName.toString()) }
-                .forEach { child -> addAll(discoverMarkdownFiles(child)) }
         }
     }
 
@@ -229,7 +215,7 @@ class MarkdownService(
             if (path.isAbsolute) path.normalize() else configBaseDir.resolve(path).normalize()
         }
         if (customDirectory != null) {
-            val fingerprints = templateNames(conf).map { templateName ->
+            val fingerprints = conf.requiredTemplateNames().map { templateName ->
                 val templatePath = customDirectory.resolve(templateName)
                 require(templatePath.isRegularFile()) { "Custom template is missing: $templatePath" }
                 sha256Hex(templatePath)
@@ -237,7 +223,7 @@ class MarkdownService(
             return sha256Hex(fingerprints.joinToString("|"))
         }
         val classLoader = MarkdownService::class.java.classLoader
-        val fingerprints = templateNames(conf).map { templateName ->
+        val fingerprints = conf.requiredTemplateNames().map { templateName ->
             val resourcePath = "templates/$templateName"
             val bytes = requireNotNull(classLoader.getResourceAsStream(resourcePath)) {
                 "Bundled template is missing: $resourcePath"
@@ -246,11 +232,6 @@ class MarkdownService(
         }
         return sha256Hex(fingerprints.joinToString("|"))
     }
-
-    private fun templateNames(conf: Configuration): List<String> =
-        TEMPLATE_NAMES +
-            (if (conf.archive.enabled) listOf("archive.kte") else emptyList()) +
-            (if (conf.tags.enabled) listOf("tags.kte", "tag.kte") else emptyList())
 
     private data class EntryDraft(
         val filePath: Path,
@@ -269,6 +250,5 @@ class MarkdownService(
     private companion object {
         val JST: ZoneId = ZoneId.of("Asia/Tokyo")
         val GMT: ZoneId = ZoneId.of("GMT")
-        val TEMPLATE_NAMES = listOf("entry.kte", "index.kte", "feed.kte")
     }
 }

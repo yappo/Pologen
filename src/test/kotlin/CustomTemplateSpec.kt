@@ -4,10 +4,13 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import jp.yappo.pologen.domain.config.ArchiveConfig
+import jp.yappo.pologen.domain.config.TagsConfig
 import jp.yappo.pologen.domain.config.TemplatesConfig
 import jp.yappo.pologen.infrastructure.config.ConfigurationLoader
 import jp.yappo.pologen.infrastructure.markdown.MarkdownService
 import jp.yappo.pologen.infrastructure.rendering.SiteRenderer
+import kotlin.io.path.appendText
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.readText
@@ -108,6 +111,32 @@ class CustomTemplateSpec : FunSpec({
         changed.needsRender shouldBe true
         renderer.renderEntries(configuration, listOf(changed))
         entryDir.resolve("index.html").readText() shouldContain "SECOND ENTRY Custom entry"
+    }
+
+    test("changing an optional template invalidates an entry only when its feature is enabled") {
+        val root = createTempDirectory("pologen-optional-template-cache-")
+        val templates = root.resolve("templates").createDirectories()
+        writeCustomTemplates(templates, "CUSTOM")
+        for (name in listOf("archive.kte", "tags.kte", "tag.kte")) templates.resolve(name).writeText("Original")
+        val post = root.resolve("post").createDirectories()
+        post.resolve("index.md").writeText("Title\nBody")
+        val service = MarkdownService()
+
+        for (archive in listOf(false, true)) {
+            for (tags in listOf(false, true)) {
+                val config = sampleConfiguration().copy(
+                    templates = TemplatesConfig(directory = templates.toString()),
+                    archive = ArchiveConfig(enabled = archive),
+                    tags = TagsConfig(enabled = tags),
+                )
+                SiteRenderer().renderEntries(config, service.collectEntries(config, root, root))
+                service.collectEntries(config, root, root).single().needsRender shouldBe false
+                for ((name, enabled) in mapOf("archive.kte" to archive, "tags.kte" to tags, "tag.kte" to tags)) {
+                    templates.resolve(name).appendText("\n")
+                    service.collectEntries(config, root, root).single().needsRender shouldBe enabled
+                }
+            }
+        }
     }
 })
 

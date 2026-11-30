@@ -108,6 +108,11 @@ function flush() {
     saving = work
     return work
 }
+async function saveAfterUploads(beforeSave?: () => void) {
+    await uploading
+    beforeSave?.()
+    await flush()
+}
 function refreshPreview() {
     if (proof.hidden) return
     if (!proof.hasAttribute("src")) proof.src = contentOrigin + "/preview-shell?draft=" + encodeURIComponent(draft.id)
@@ -234,7 +239,7 @@ function startWriting() {
     window.addEventListener("beforeunload", e => { if (dirty || imagePositions.size) { e.preventDefault(); e.returnValue = "" } })
     document.querySelector(".brand").addEventListener("click", e => {
         e.preventDefault()
-        run(async () => { await uploading; await flush(); location.href = "/" })
+        run(async () => { await saveAfterUploads(); location.href = "/" })
     })
     let outlineBeforePreview = outline.open
     function setPreview(visible: boolean) {
@@ -304,9 +309,7 @@ async function publish(target) {
     if (busy) return
     busy = true
     try {
-        await uploading
-        $("workspace").inert = true
-        await flush()
+        await saveAfterUploads(() => { $("workspace").inert = true })
         setStatus("記事を生成中…")
         const result = await api("publish", {id: draft.id, revision: draft.revision, path: target})
         location.replace("/?article=" + encodeURIComponent(result.article))
@@ -329,8 +332,7 @@ async function refreshSite() {
     if (draftId) {
         if (manuscript) updateTagField()
         if (draft && !proof.hidden) {
-            await uploading
-            await flush()
+            await saveAfterUploads()
             refreshPreview()
         }
         return

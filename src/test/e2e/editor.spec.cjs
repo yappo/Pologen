@@ -217,6 +217,76 @@ test("write, resume, preview and apply an article from the local blog", async ({
     }
 })
 
+test("returning, applying settings and publishing save images pasted during editing", async ({page}) => {
+    test.setTimeout(90_000)
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pologen-paste-"))
+    const post = path.join(directory, "htdocs/post")
+    fs.mkdirSync(post, {recursive: true})
+    fs.copyFileSync("build/e2e-site/config.toml", path.join(directory, "config.toml"))
+    fs.writeFileSync(path.join(post, "index.md"), "title: 写真\n\n本文")
+    const server = await startEditor(directory)
+
+    async function pastePendingImage() {
+        let capture
+        const pending = new Promise(resolve => { capture = resolve })
+        await page.route("**/api/image?*", capture, {times: 1})
+        await page.getByRole("textbox", {name: "記事本文"}).evaluate(async body => {
+            const canvas = document.createElement("canvas")
+            canvas.width = canvas.height = 2
+            const png = await new Promise(resolve => canvas.toBlob(resolve, "image/png"))
+            const clipboardData = new DataTransfer()
+            clipboardData.items.add(new File([png], "paste.png", {type: "image/png"}))
+            body.dispatchEvent(new ClipboardEvent("paste", {clipboardData, bubbles: true, cancelable: true}))
+        })
+        return pending
+    }
+
+    try {
+        await page.goto(server.url + "?article=post")
+        await clickAndWaitForRender(page, "この記事を編集", "/preview/")
+        const draftUrl = page.url()
+        const first = await pastePendingImage()
+        await page.getByRole("link", {name: "ブログに戻る"}).click()
+        expect(page.url()).toBe(draftUrl)
+        await first.continue()
+        await expect(page.getByRole("button", {name: "新しい記事"})).toBeVisible()
+        await page.goto(draftUrl)
+        const images = articlePreview(page).locator("article .prose img")
+        await expect(images).toHaveCount(1)
+
+        const second = await pastePendingImage()
+        await page.getByRole("button", {name: "ブログ設定"}).click()
+        const settings = page.getByRole("dialog", {name: "ブログ設定"})
+        await settings.locator('[name="site.title"]').fill("写真ブログ")
+        await settings.getByRole("button", {name: "保存して反映"}).click()
+        await expect(page.locator("#siteName")).toHaveText("写真ブログ", {timeout: 30_000})
+        await expect(settings).toBeVisible()
+        await second.continue()
+        await expect(settings).toBeHidden()
+        await expect(images).toHaveCount(2)
+
+        const third = await pastePendingImage()
+        await page.getByRole("button", {name: "記事生成", exact: true}).click()
+        await page.getByRole("button", {name: "生成する", exact: true}).click()
+        await expect(page.locator("#publishForm")).toHaveJSProperty("inert", true)
+        await expect(page.locator("#workspace")).toHaveJSProperty("inert", false)
+        let lockedAtSave
+        await page.route("**/api/save", async route => {
+            lockedAtSave = await page.locator("#workspace").evaluate(el => el.inert)
+            await route.continue()
+        }, {times: 1})
+        await third.continue()
+        await expect(page.frameLocator("#site").locator("article .prose img")).toHaveCount(3, {timeout: 30_000})
+        expect(lockedAtSave).toBe(true)
+        const names = fs.readFileSync(path.join(post, "index.md"), "utf8").match(/photo-[\da-f-]+\.png/g)
+        expect(new Set(names).size).toBe(3)
+        for (const name of names) expect(fs.existsSync(path.join(post, name))).toBe(true)
+    } finally {
+        await server.stop()
+        fs.rmSync(directory, {recursive: true, force: true})
+    }
+})
+
 test("edit Markdown tags separately from the body and publish the tag links", async ({page}) => {
     test.setTimeout(90_000)
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pologen-article-tags-"))
