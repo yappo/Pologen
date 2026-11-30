@@ -95,14 +95,21 @@ private fun validateTemplateDirectory(configuration: Configuration) {
     require(Files.isDirectory(directory)) {
         "templates.directory does not exist or is not a directory: $directory"
     }
-    val requiredTemplates = REQUIRED_TEMPLATES +
-        (if (configuration.archive.enabled) listOf("archive.kte") else emptyList()) +
-        (if (configuration.tags.enabled) listOf("tags.kte", "tag.kte") else emptyList())
-    requiredTemplates.forEach { templateName ->
+    configuration.requiredTemplateNames().forEach { templateName ->
         require(Files.isRegularFile(directory.resolve(templateName))) {
             "Custom template is missing: ${directory.resolve(templateName)}"
         }
     }
 }
 
-private val REQUIRED_TEMPLATES = listOf("entry.kte", "index.kte", "feed.kte")
+// This order is part of the existing entry cache fingerprint.
+internal fun Configuration.requiredTemplateNames(): List<String> = buildList {
+    add("entry.kte")
+    add("index.kte")
+    add("feed.kte")
+    if (archive.enabled) add("archive.kte")
+    if (tags.enabled) {
+        add("tags.kte")
+        add("tag.kte")
+    }
+}

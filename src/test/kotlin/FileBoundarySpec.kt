@@ -4,17 +4,44 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import jp.yappo.pologen.application.SiteBuildPaths
+import jp.yappo.pologen.domain.config.PathsConfig
 import jp.yappo.pologen.domain.config.TagsConfig
+import jp.yappo.pologen.infrastructure.editor.EditorWorkspace
 import jp.yappo.pologen.infrastructure.image.checkImageDimensions
 import jp.yappo.pologen.infrastructure.markdown.MarkdownService
 import jp.yappo.pologen.infrastructure.rendering.SiteRenderer
 import jp.yappo.pologen.infrastructure.util.articleImagePath
 import java.awt.image.BufferedImage
 import java.nio.file.Files
+import java.nio.file.Path
 import javax.imageio.ImageIO
 import kotlin.io.path.createTempDirectory
 
 class FileBoundarySpec : FunSpec({
+    test("the generator and editor keep their article ordering and file name rules") {
+        val base = createTempDirectory("pologen-discovery")
+        val root = Files.createDirectory(base.resolve("public"))
+        val config = sampleConfiguration().copy(paths = PathsConfig("public", "index.html", "feed.xml"))
+        for (dir in listOf("", "z", "z/child", "a", ".git/nested", "z/.pologen/hidden")) {
+            Files.writeString(Files.createDirectories(root.resolve(dir)).resolve("index.md"), "title: Article\n")
+        }
+        val variant = Files.createDirectory(root.resolve("variant"))
+        Files.writeString(variant.resolve("Index.md"), "title: Variant\n")
+        Files.createSymbolicLink(root.resolve("alias"), root.resolve("z"))
+        Files.createSymbolicLink(Files.createDirectory(root.resolve("linked-file")).resolve("index.md"), root.resolve("a/index.md"))
+
+        val articles = MarkdownService().collectEntries(config, root, base)
+        val generatedOrder = buildList {
+            addAll(listOf("/", "/z/", "/z/child/"))
+            if (Files.isRegularFile(variant.resolve("index.md"))) add("/variant/")
+            add("/a/")
+        }
+        articles.map { it.urlPath } shouldBe generatedOrder
+
+        val workspace = EditorWorkspace(base.resolve("config.toml"), config, base) { true }
+        workspace.articles().map { it.path } shouldBe listOf(Path.of("z", "child").toString(), "z", "a", "")
+    }
+
     test("article discovery and image processing stay within the public tree") {
         val base = createTempDirectory("pologen-site")
         val root = Files.createDirectory(base.resolve("public"))

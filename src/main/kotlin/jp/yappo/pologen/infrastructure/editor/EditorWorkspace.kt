@@ -13,6 +13,7 @@ import jp.yappo.pologen.infrastructure.config.ConfigurationLoader
 import jp.yappo.pologen.infrastructure.markdown.ArticleSource
 import jp.yappo.pologen.infrastructure.markdown.EntryMetaStore
 import jp.yappo.pologen.infrastructure.markdown.MarkdownImageProcessor
+import jp.yappo.pologen.infrastructure.markdown.discoverArticleFiles
 import jp.yappo.pologen.infrastructure.rendering.SiteRenderer
 import jp.yappo.pologen.infrastructure.util.articleImagePath
 import jp.yappo.pologen.infrastructure.util.confinedPath
@@ -156,14 +157,12 @@ internal class EditorWorkspace(
         return nextRevision
     }
 
-    fun articles(): List<ArticleLink> = Files.walk(root).use { files ->
-        files.filter { it.fileName.toString() == "index.md" && Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
-            .filter { path -> root.relativize(path).none { isPrivateSiteComponent(it.toString()) } }
+    fun articles(): List<ArticleLink> =
+        discoverArticleFiles(root, requireExactFileName = true)
             .map { file ->
                 val title = Files.newBufferedReader(file).use { it.readLine().orEmpty() }
                 ArticleLink(root.relativize(file.parent).toString(), ArticleSource.title(title))
-            }.sorted(compareByDescending(ArticleLink::path)).toList()
-    }
+            }.sortedByDescending(ArticleLink::path)
 
     private fun folder(id: String): Path = inside(storage, UUID.fromString(id).toString())
     private fun file(id: String) = inside(folder(id), "draft.json")
