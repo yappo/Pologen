@@ -710,6 +710,10 @@ test("commits the reviewed files and retries a rejected push from the diff dialo
         fs.writeFileSync(path.join(blog, "article.md"), "次の編集\n")
         // Move the local receiving repository offline without changing the reviewed destination.
         fs.renameSync(remote, remote + ".offline")
+        // Keep the post-push refresh in flight while the dialog is closed and reopened.
+        let captureRefresh
+        const pendingRefresh = new Promise(resolve => { captureRefresh = resolve })
+        await page.route("**/api/git/changes", captureRefresh, {times: 1})
         await submit.click()
         await expect(dialog.getByRole("status")).toContainText("手元にコミット済み")
         const first = git(blog, "rev-parse", "HEAD")
@@ -717,9 +721,10 @@ test("commits the reviewed files and retries a rejected push from the diff dialo
         expect(git(blog, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")).toBe("article.md")
         fs.renameSync(remote + ".offline", remote)
         expect(git(remote, "rev-parse", "main")).toBe(initial)
-        // Recovery must also work after the dialog has been closed and reopened.
+        const refresh = await pendingRefresh
         await dialog.getByRole("button", {name:"閉じる"}).click()
         await page.getByRole("button", {name:"ブログの差分"}).click()
+        await refresh.continue()
         await expect(dialog.locator("#diffPushHead")).toContainText(first.slice(0, 8) + "　ブログ記事を追加")
         await dialog.getByRole("button", {name:"既存のコミットを push"}).click()
         await expect(dialog.getByRole("status")).toContainText("origin/main に push しました")
