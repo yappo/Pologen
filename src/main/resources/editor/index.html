@@ -60,10 +60,10 @@
         </section>
         <section id="proofPane" aria-label="プレビュー" hidden>
             <header class="proof-heading"><span class="split-icon" aria-hidden="true"></span>記事プレビュー</header>
-            <iframe id="proof" title="記事プレビュー" sandbox="allow-scripts" hidden></iframe>
+            <iframe id="proof" title="記事プレビュー" sandbox="allow-scripts allow-same-origin" hidden></iframe>
         </section>
     </main>
-    <iframe id="site" title="ブログ" sandbox="allow-scripts allow-popups allow-top-navigation-by-user-activation" hidden></iframe>
+    <iframe id="site" title="ブログ" sandbox="allow-scripts allow-same-origin allow-popups allow-top-navigation-by-user-activation" hidden></iframe>
     <dialog id="rebuildDialog" aria-labelledby="rebuildTitle" aria-describedby="rebuildDescription">
         <h2 id="rebuildTitle">ブログを再生成しますか？</h2>
         <p id="rebuildDescription" class="publish-title">「<span id="rebuildSiteName"></span>」の保存済みの記事から、手元のページと RSS を更新します。</p>

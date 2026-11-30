@@ -15,20 +15,38 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.Executors
 
 internal class EditorServer(private val site: EditorWorkspace) : AutoCloseable {
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    // Embedded widgets need a real origin. Keep article scripts on a port that serves no editor APIs.
+    private val content = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    // Both origins read the same workspace. Serialize previews with saves, builds and settings changes.
+    private val requests = Executors.newSingleThreadExecutor()
     val port: Int get() = server.address.port
 
     fun start() {
-        server.createContext("/", EditorRoutes(site))
+        val routes = EditorRoutes(site, "http://127.0.0.1:$port", "http://127.0.0.1:${content.address.port}")
+        server.createContext("/", routes)
+        content.createContext("/", routes::handleContent)
+        server.executor = requests
+        content.executor = requests
+        content.start()
         server.start()
     }
 
-    override fun close() = server.stop(0)
+    override fun close() {
+        server.stop(0)
+        content.stop(0)
+        requests.shutdownNow()
+    }
 }
 
-internal class EditorRoutes(private val site: EditorWorkspace) : HttpHandler {
+internal class EditorRoutes(
+    private val site: EditorWorkspace,
+    private val editorOrigin: String,
+    private val contentOrigin: String,
+) : HttpHandler {
     // Existing pages can still reference the original site-root asset URLs.
     private val bundledAssets = setOf("/assets/pologen.css", "/assets/pologen.js")
 
@@ -36,19 +54,22 @@ internal class EditorRoutes(private val site: EditorWorkspace) : HttpHandler {
 
     override fun handle(exchange: HttpExchange) {
         val git = BlogGitDiff(site.paths.configBaseDir, site.root)
+        val serve = { handleRequest(exchange) { routeEditor(it, git) } }
         if (exchange.requestURI.path == "/api/git/push") {
             // A remote can take time to respond. Keep draft autosaves on the normal server thread.
-            Thread.startVirtualThread { handleRequest(exchange, git) }
-        } else handleRequest(exchange, git)
+            Thread.startVirtualThread(serve)
+        } else serve()
     }
 
-    private fun handleRequest(exchange: HttpExchange, git: BlogGitDiff) {
+    fun handleContent(exchange: HttpExchange) = handleRequest(exchange, ::routeContent)
+
+    private fun handleRequest(exchange: HttpExchange, route: (HttpExchange) -> Unit) {
         exchange.use {
             try {
                 require(exchange.requestHeaders.getFirst("Host") == "127.0.0.1:${exchange.localAddress.port}")
                 exchange.responseHeaders.set("Cache-Control", "no-store")
                 exchange.responseHeaders.set("X-Content-Type-Options", "nosniff")
-                route(exchange, git)
+                route(exchange)
             } catch (ex: Exception) {
                 if (exchange.responseCode == -1) {
                     val code = when (ex) {
@@ -62,7 +83,7 @@ internal class EditorRoutes(private val site: EditorWorkspace) : HttpHandler {
         }
     }
 
-    private fun route(http: HttpExchange, git: BlogGitDiff) {
+    private fun routeEditor(http: HttpExchange, git: BlogGitDiff) {
         val path = http.requestURI.path
         if (path.startsWith("/api/")) {
             require(http.requestMethod == "POST" && http.requestHeaders.getFirst("X-Pologen-Editor") == "1")
@@ -94,7 +115,7 @@ internal class EditorRoutes(private val site: EditorWorkspace) : HttpHandler {
                         site.rebuild()
                         emptyMap<String, String>()
                     }
-                    "/api/list" -> mapOf("title" to site.settings.site.title, "articles" to site.articles(), "drafts" to site.drafts())
+                    "/api/list" -> mapOf("title" to site.settings.site.title, "articles" to site.articles(), "drafts" to site.drafts(), "contentOrigin" to contentOrigin)
                     "/api/open" -> site.open(req.get("article")?.asString)
                     "/api/draft" -> site.read(req["id"].asString)
                     "/api/save" -> site.save(req["id"].asString, req["revision"].asLong, req["source"].asString)
@@ -113,10 +134,19 @@ internal class EditorRoutes(private val site: EditorWorkspace) : HttpHandler {
         require(http.requestMethod == "GET")
         when {
             path == "/" -> {
-                http.responseHeaders.set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+                http.responseHeaders.set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src $contentOrigin; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
                 http.resource("editor/index.html", "text/html")
             }
             path in setOf("/editor.js", "/editor.css", "/diff.css") -> http.resource("editor$path", mime(path))
+            else -> throw NoSuchFileException(path)
+        }
+    }
+
+    private fun routeContent(http: HttpExchange) {
+        require(http.requestMethod == "GET")
+        val path = http.requestURI.path
+        when {
+            path == "/editor.css" -> http.resource("editor/editor.css", mime(path))
             path == "/view" -> {
                 val post = http.optionalQuery("article")
                 val page = if (post == null) site.paths.indexHtml else inside(site.root, Path.of(post).resolve("index.html").toString())
@@ -179,9 +209,9 @@ internal class EditorRoutes(private val site: EditorWorkspace) : HttpHandler {
             val uri = runCatching { URI(link.absUrl("href")) }.getOrNull() ?: continue
             val post = uri.path.orEmpty().removePrefix(site.publicPrefix + "/").trim('/')
             if (uri.authority == origin.authority && uri.path.orEmpty().startsWith(site.publicPrefix + "/") && post in articles) {
-                link.attr("href", "/?article=" + URLEncoder.encode(post, Charsets.UTF_8)).attr("target", "_top")
+                link.attr("href", "$editorOrigin/?article=" + URLEncoder.encode(post, Charsets.UTF_8)).attr("target", "_top")
             } else if (uri == articleBase.resolve(site.settings.site.blogTopUrl)) {
-                link.attr("href", "/").attr("target", "_top")
+                link.attr("href", "$editorOrigin/").attr("target", "_top")
             } else {
                 link.attr("href", uri.toString()).attr("target", "_blank").attr("rel", "noopener")
             }
@@ -205,6 +235,7 @@ internal class EditorRoutes(private val site: EditorWorkspace) : HttpHandler {
             doc.selectFirst("article h1")?.let { list.attr("data-draft-title", it.text()) }
         } else {
             list.attr("data-editor-base", site.settings.site.documentBaseUrl.trimEnd('/') + "/")
+            list.attr("data-editor-origin", editorOrigin)
         }
     }
 
@@ -220,7 +251,7 @@ internal class EditorRoutes(private val site: EditorWorkspace) : HttpHandler {
     }
 
     private fun HttpExchange.page(html: String) {
-        responseHeaders.set("Content-Security-Policy", "sandbox allow-scripts allow-popups allow-top-navigation-by-user-activation; form-action 'none'")
+        responseHeaders.set("Content-Security-Policy", "sandbox allow-scripts allow-same-origin allow-popups allow-top-navigation-by-user-activation; frame-ancestors $editorOrigin; form-action 'none'")
         text(html, "text/html")
     }
 

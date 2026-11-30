@@ -24,9 +24,8 @@ async function startEditor(directory) {
 async function clickAndWaitForRender(page, buttonName, pathPrefix) {
     // A fresh editor JVM compiles the Kotlin templates on its first render.
     // Wait for that HTTP operation before checking what Chromium displays.
-    const url = new URL(pathPrefix, page.url()).href
     const [response] = await Promise.all([
-        page.waitForResponse(response => response.url().startsWith(url), {timeout: 30_000}),
+        page.waitForResponse(response => new URL(response.url()).pathname.startsWith(pathPrefix), {timeout: 30_000}),
         page.getByRole("button", {name: buttonName, exact: true}).click(),
     ])
     if (!response.ok()) throw new Error(`Rendering ${response.url()} returned ${response.status()}: ${await response.text()}`)
@@ -58,7 +57,7 @@ test("write, resume, preview and apply an article from the local blog", async ({
     const server = await startEditor(directory)
     try {
         const url = server.url
-        const additionalCss = page.waitForResponse(response => response.url() === url + "daisy.css" && response.ok())
+        const additionalCss = page.waitForResponse(response => new URL(response.url()).pathname === "/daisy.css" && response.ok())
         await page.goto(url + "?article=older")
         await additionalCss
         await expectArticlePalette(page.frameLocator("#site"))
@@ -125,7 +124,7 @@ test("write, resume, preview and apply an article from the local blog", async ({
         const recent = page.frameLocator("#site").locator("[data-recent-posts]")
         await expect(recent.getByRole("link")).toHaveCount(2)
         await expect(recent.getByRole("link", {name:"テスト記事"})).toHaveAttribute("aria-current", "page")
-        await expect(recent.getByRole("link", {name:"既存の記事"})).toHaveAttribute("href", "/?article=older")
+        await expect(recent.getByRole("link", {name:"既存の記事"})).toHaveAttribute("href", url + "?article=older")
         const published = path.join(documentRoot, postPath, "index.md")
         const publishedHtml = fs.readFileSync(path.join(documentRoot, postPath, "index.html"), "utf8")
         expect(publishedHtml).toContain('href="/entry/assets/pologen.css"')
@@ -519,6 +518,65 @@ test("rebuilds from the blog toolbar and shows the generated pages and Git chang
         await dialog.getByText(/^生成ファイル（/).click()
         await dialog.getByRole("button", {name:/feed\.xml/}).click()
         await expect(dialog.getByRole("region", {name:"ファイルの差分"})).toContainText("再生成した記事")
+    } finally {
+        await server.stop()
+        fs.rmSync(directory, {recursive:true, force:true})
+    }
+})
+
+test("embedded posts render on a separate content origin in the draft and the blog view", async ({page}) => {
+    test.setTimeout(90_000)
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pologen-embed-"))
+    fs.mkdirSync(path.join(directory, "htdocs"))
+    fs.copyFileSync("build/e2e-site/config.toml", path.join(directory, "config.toml"))
+    const server = await startEditor(directory)
+    try {
+        // Exercise the widget/frame handshake with a deterministic response from the provider.
+        await page.route("https://platform.x.com/widgets.js", route => route.fulfill({
+            contentType: "application/javascript",
+            body: `const quote = document.querySelector("blockquote.twitter-tweet");
+                const frame = document.createElement("iframe");
+                frame.title = "X Post";
+                frame.hidden = true;
+                frame.src = "https://platform.twitter.com/embed/Tweet.html?parent=" + encodeURIComponent(location.origin);
+                window.addEventListener("message", event => {
+                    if (event.source === frame.contentWindow && event.origin === "https://platform.twitter.com" && event.data === "ready") {
+                        frame.hidden = false;
+                        quote.hidden = true;
+                    }
+                });
+                quote.after(frame);`,
+        }))
+        await page.route("https://platform.twitter.com/embed/Tweet.html?*", route => route.fulfill({
+            contentType: "text/html",
+            body: '<p>Widget ready</p><script>parent.postMessage("ready", new URLSearchParams(location.search).get("parent"))</script>',
+        }))
+        await page.goto(server.url)
+        await page.getByRole("button", {name:"新しい記事"}).click()
+        await page.getByRole("textbox", {name:"記事タイトル"}).fill("埋め込みの確認")
+        await page.getByRole("textbox", {name:"記事本文"}).fill(
+            '<blockquote class="twitter-tweet"><p>投稿本文</p><a href="https://x.com/Yappo/status/2028992900303077546">日付</a></blockquote>\n' +
+            '<script async src="https://platform.x.com/widgets.js" charset="utf-8"></script>')
+        await clickAndWaitForRender(page, "プレビュー", "/preview/")
+        const preview = page.frameLocator("#proof")
+        await expect(preview.frameLocator('iframe[title="X Post"]').getByText("Widget ready")).toBeVisible()
+        const origin = await preview.locator("body").evaluate(() => self.origin)
+        expect(origin).toBe(new URL(await page.locator("#proof").getAttribute("src")).origin)
+        expect(origin).not.toBe(new URL(server.url).origin)
+        const listOnContentPort = await page.request.post(origin + "/api/list", {
+            headers: {"X-Pologen-Editor":"1"}, data: {},
+        })
+        expect(listOnContentPort.ok()).toBe(false)
+        expect((await page.request.get(server.url + "view")).status()).toBe(404)
+
+        await page.getByRole("button", {name:"記事生成", exact:true}).click()
+        await page.getByLabel("URL に使う記事名").fill("embedded-post")
+        await clickAndWaitForRender(page, "生成する", "/api/publish")
+        const site = page.frameLocator("#site")
+        await expect(site.frameLocator('iframe[title="X Post"]').getByText("Widget ready")).toBeVisible()
+        expect(await site.locator("body").evaluate(() => self.origin)).toBe(origin)
+        await site.getByRole("link", {name:"Responsive fixture"}).click()
+        await expect(page).toHaveURL(server.url)
     } finally {
         await server.stop()
         fs.rmSync(directory, {recursive:true, force:true})

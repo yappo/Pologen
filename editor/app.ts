@@ -16,6 +16,7 @@ const params = new URLSearchParams(location.search)
 const draftId = params.get("draft")
 let article = params.get("article")
 let draft: Draft
+let contentOrigin: string
 let editor: EditorView
 let initialTitle: string, titleLine: string, initialBody: string, lineEnding: string
 let hadSeparator: boolean
@@ -107,7 +108,7 @@ function flush() {
     return work
 }
 function refreshPreview() {
-    if (!proof.hidden) proof.src = "/preview/" + draft.id + "/?r=" + draft.revision
+    if (!proof.hidden) proof.src = contentOrigin + "/preview/" + draft.id + "/?r=" + draft.revision
 }
 function changed(changes?: ChangeSet) {
     if (changes) {
@@ -271,6 +272,7 @@ async function openArticle(existing?) {
 }
 async function refreshSite() {
     const data = await api("list")
+    contentOrigin = data.contentOrigin
     $("siteName").textContent = data.title
     document.title = data.title + " · Pologen"
     if (draftId) {
@@ -287,7 +289,7 @@ async function refreshSite() {
     }
     $("edit").hidden = article == null
     const frame = $<HTMLIFrameElement>("site")
-    frame.src = article == null ? "/view" : "/view?article=" + encodeURIComponent(article)
+    frame.src = contentOrigin + "/view" + (article == null ? "" : "?article=" + encodeURIComponent(article))
 }
 async function main() {
     await refreshSite()
