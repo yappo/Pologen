@@ -132,15 +132,8 @@
                 <div class="card bg-slate-900/60 border border-slate-800">
                     <div class="card-body">
                         <h3 class="card-title text-white text-base">Recent posts</h3>
-                        <ul class="space-y-2 text-sm">
-                        @for (r in model.recentEntries)
-                            <li>
-                                <a href="${r.href}" class="block ${if (r.isCurrent) "font-semibold text-white" else "text-slate-300 hover:text-white"} transition">
-                                    ${r.title}
-                                </a>
-                                <p class="text-xs text-slate-500">${r.publishDateLocal}</p>
-                            </li>
-                        @endfor
+                        <ul class="space-y-2 text-sm" data-recent-posts="${model.rssUrl}" data-current-url="${model.permalink}">
+                            <li><a href="${model.site.blogTopUrl}" class="text-slate-300 hover:text-white">記事一覧へ</a></li>
                         </ul>
                     </div>
                 </div>

@@ -18,7 +18,7 @@ const sections: Section[] = [
         ["backgroundColor", "背景色"], ["titleColor", "タイトルの色"], ["bodyColor", "本文の色"], ["accentColor", "アクセント色"],
         ["fontPath", "フォントのパス", "optional"], ["authorIconPath", "著者アイコンのパス", "optional"],
     ]},
-    {key: "sidebar", title: "サイドバー", fields: [["recentEntryCount", "最近の記事の表示件数", "integer"]]},
+    {key: "sidebar", title: "サイドバー", fields: [["recentEntryCount", "カスタムテンプレートに渡す最近の記事の件数", "integer"]]},
     {key: "links", title: "リンク", fields: []},
     {key: "archive", title: "アーカイブ", fields: [
         ["enabled", "アーカイブを生成する", "toggle"], ["output", "出力ファイル", "text", "記事ディレクトリからの相対パス。"], ["url", "アーカイブの URL"],

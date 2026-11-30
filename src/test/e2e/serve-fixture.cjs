@@ -46,6 +46,13 @@ fs.writeFileSync(
     `title: Responsive article\n\n## First section\n\n${longBody}\n\n## Second section\n\n${longBody}\n`,
 )
 
+// Exceed the historical sidebar limit of ten to exercise the full RSS feed.
+for (let i = 1; i <= 11; i++) {
+    const dir = path.join(documentRoot, "older-" + String(i).padStart(2, "0"))
+    fs.mkdirSync(dir)
+    fs.writeFileSync(path.join(dir, "index.md"), "title: Earlier article " + i + "\n\nBody.")
+}
+
 execFileSync("java", ["-jar", jarPath, configPath], {
     cwd: projectRoot,
     stdio: "inherit",

@@ -3,6 +3,7 @@ package jp.yappo.pologen.infrastructure.rendering
 import jp.yappo.pologen.application.port.SiteWriter
 import jp.yappo.pologen.domain.config.Configuration
 import jp.yappo.pologen.domain.model.Entry
+import jp.yappo.pologen.domain.model.relatedArticles
 import jp.yappo.pologen.domain.support.resolveDocumentUrl
 import java.nio.file.Files
 import java.nio.file.Path
@@ -32,7 +33,7 @@ class SiteRenderer : SiteWriter {
 
     fun renderEntryPage(configuration: Configuration, entry: Entry, entries: List<Entry>): String =
         Templates.renderEntry(configuration, entry, buildRecentEntries(configuration, entries, entry.urlPath),
-            buildRelatedEntries(configuration, entries, entry))
+            if (configuration.tags.enabled) relatedArticles(entries, entry, configuration.tags.relatedEntryCount) else emptyList())
 
     override fun renderIndex(configuration: Configuration, indexHtmlPath: Path, entries: List<Entry>) {
         val recentEntries = buildRecentEntries(configuration, entries, currentUrlPath = null)
@@ -65,6 +66,7 @@ class SiteRenderer : SiteWriter {
     }
 
     private fun buildRecentEntries(conf: Configuration, entries: List<Entry>, currentUrlPath: String?): List<RecentEntry> {
+        if (conf.templates.directory == null) return emptyList()
         return entries.take(conf.sidebar.recentEntryCount).map {
             val href = resolveDocumentUrl(conf.site.documentBaseUrl, it.urlPath)
             RecentEntry(
@@ -74,22 +76,6 @@ class SiteRenderer : SiteWriter {
                 isCurrent = currentUrlPath != null && currentUrlPath == it.urlPath,
             )
         }
-    }
-
-    private fun buildRelatedEntries(conf: Configuration, entries: List<Entry>, current: Entry): List<Entry> {
-        if (!conf.tags.enabled || current.tags.isEmpty() || conf.tags.relatedEntryCount == 0) {
-            return emptyList()
-        }
-        val currentTags = current.tags.toSet()
-        return entries.withIndex()
-            .filter { (_, candidate) -> candidate.urlPath != current.urlPath && candidate.tags.any(currentTags::contains) }
-            .sortedWith(
-                compareByDescending<IndexedValue<Entry>> { (_, candidate) ->
-                    candidate.tags.count(currentTags::contains)
-                }.thenBy { it.index }
-            )
-            .take(conf.tags.relatedEntryCount)
-            .map { it.value }
     }
 
     private fun writeFile(path: Path, content: String) {

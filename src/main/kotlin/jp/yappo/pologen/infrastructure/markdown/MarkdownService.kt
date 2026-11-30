@@ -2,9 +2,12 @@ package jp.yappo.pologen.infrastructure.markdown
 
 import jp.yappo.pologen.application.port.EntrySource
 import jp.yappo.pologen.domain.config.Configuration
+import jp.yappo.pologen.domain.config.SidebarConfig
 import jp.yappo.pologen.domain.config.EntryImageMeta
 import jp.yappo.pologen.domain.config.EntryMeta
 import jp.yappo.pologen.domain.model.Entry
+import jp.yappo.pologen.domain.model.TaggedArticle
+import jp.yappo.pologen.domain.model.relatedArticles
 import jp.yappo.pologen.domain.support.convertToRssDateTimeFormat
 import jp.yappo.pologen.domain.support.currentDateTimeInJST
 import jp.yappo.pologen.domain.support.resolveDocumentUrl
@@ -33,16 +36,24 @@ class MarkdownService(
         val drafts = discoverMarkdownFiles(dirPath).map { filePath ->
             createDraft(rootDirPath, filePath, newEntryPublishDate)
         }
-        val renderConfiguration = conf.copy(assets = conf.pageAssets)
+        val customTemplate = conf.templates.directory != null
+        val renderConfiguration = conf.copy(assets = conf.pageAssets, sidebar = if (customTemplate) conf.sidebar else SidebarConfig())
         val renderConfigSha256 = sha256Hex(
             "$ENTRY_CACHE_VERSION|${templateFingerprint(conf, configBaseDir)}|${configBaseDir.toAbsolutePath().normalize()}|$renderConfiguration"
         )
-        val navigationSha256 = sha256Hex(
-            drafts.joinToString("\n") { draft ->
-                listOf(draft.urlPath, draft.title, draft.publishDate, draft.tags.joinToString(",")).joinToString("|")
-            }
-        )
+        // Custom templates can still embed model.recentEntries in their HTML.
+        val recentDigest = if (customTemplate) {
+            sha256Hex(drafts.take(conf.sidebar.recentEntryCount).joinToString("\u0000") { it.navigationData() })
+        } else ""
         return drafts.map { draft ->
+            val related = if (conf.tags.enabled) relatedArticles(drafts, draft, conf.tags.relatedEntryCount) else emptyList()
+            val navigationSha256 = sha256Hex(buildString {
+                append(draft.urlPath).append('\u0000').append(draft.publishDate).append('\u0000').append(recentDigest)
+                for (entry in related) {
+                    append('\u0000').append(entry.navigationData())
+                    if (customTemplate) append('\u0000').append(entry.sourceSha256) // Custom templates also receive the summary.
+                }
+            })
             if (canReuse(draft, conf, renderConfigSha256, navigationSha256)) {
                 reuseEntry(draft, conf)
             } else {
@@ -242,12 +253,14 @@ class MarkdownService(
         val metaFilePath: Path,
         val title: String,
         val markdown: String,
-        val urlPath: String,
+        override val urlPath: String,
         val sourceSha256: String,
         val existingMeta: EntryMeta?,
         val publishDate: String,
-        val tags: List<String>,
-    )
+        override val tags: List<String>,
+    ) : TaggedArticle {
+        fun navigationData() = "$urlPath\u0000$title\u0000$publishDate"
+    }
 
     private companion object {
         val JST: ZoneId = ZoneId.of("Asia/Tokyo")

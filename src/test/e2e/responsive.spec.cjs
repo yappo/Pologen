@@ -27,3 +27,20 @@ test("desktop table of contents remains visible while scrolling", async ({ page 
     await page.evaluate(() => window.scrollTo(0, 700))
     await expect.poll(async () => Math.round((await toc.boundingBox()).y)).toBe(16)
 })
+
+test("article and index sidebars read every RSS item and keep the index link if loading fails", async ({ page }) => {
+    for (const url of [articleUrl, new URL("/", articleUrl).href]) {
+        await page.goto(url)
+        const posts = page.locator("[data-recent-posts]")
+        await expect(posts.getByRole("link")).toHaveCount(12)
+        await expect(posts.getByRole("link").first()).toHaveText("Responsive article")
+        await expect(posts.getByRole("link").last()).toHaveText("Earlier article 1")
+        await expect(posts.locator("time").first()).toContainText("JST")
+        await expect(posts.locator('[aria-current="page"]')).toHaveCount(url === articleUrl ? 1 : 0)
+    }
+    await page.route("**/feed.xml", route => route.fulfill({status: 404, body: ""}))
+    const failedFeed = page.waitForResponse(response => response.url().endsWith("/feed.xml"))
+    await page.goto(articleUrl)
+    await failedFeed
+    await expect(page.locator("[data-recent-posts]").getByRole("link", {name:"記事一覧へ"})).toHaveAttribute("href", "/")
+})

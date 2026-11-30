@@ -105,7 +105,8 @@ recentEntryCount = 10
 - `author.*` configures the author info displayed on entry pages (name, profile link, and avatar).
 - `assets.stylesheets` / `assets.scripts` append additional CSS/JS after the bundled assets under `site.documentBaseUrl`.
 - `images.*` governs thumbnail/full-size resizing and JPEG quality; `scaleMethod` accepts `speed`, `balanced`, `quality`, `ultra_quality`, or `automatic`. Widths must be positive and `jpegQuality` must be between `0.0` and `1.0`. JPEG quality applies only to `.jpg` and `.jpeg` outputs.
-- `sidebar.recentEntryCount` controls how many items appear in the “Recent posts” card; the `[links]` table is an insertion-order map rendered as external links in the sidebar (quote keys like `"Community Portal"` if they contain spaces).
+- The bundled “Recent posts” card reads every item from `site.feedXmlUrl` (up to 30 entries in the generated feed). It shows a link to the blog index when the feed is unavailable. The editor reads the local `paths.feedXml` file.
+- `sidebar.recentEntryCount` controls the `recentEntries` list available to custom templates. The `[links]` table is an insertion-order map rendered as external links in the sidebar (quote keys like `"Community Portal"` if they contain spaces).
 - The `[ogp]` table enables/disables image generation and configures the canvas, colors, and optional font/author icon assets. If `enabled = false`, OGP rendering and meta tags are skipped entirely.
 - `templates.directory` optionally selects a directory containing `entry.kte`, `index.kte`, and `feed.kte`. Relative paths resolve from `config.toml`; omitting the table keeps the bundled templates. Template files are trusted executable jte/Kotlin input.
 - `[archive]` optionally emits a complete article archive grouped by month. `output` is relative to `paths.documentRoot`, while `url` is the public root-relative link shown on entry and index pages.

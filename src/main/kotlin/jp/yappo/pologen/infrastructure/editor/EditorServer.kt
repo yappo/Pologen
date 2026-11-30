@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import com.sun.net.httpserver.HttpHandler
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.URLDecoder
@@ -122,8 +123,12 @@ internal class EditorRoutes(private val site: EditorWorkspace) : HttpHandler {
             }
             path.startsWith("/preview/") -> {
                 val (id, rest) = path.removePrefix("/preview/").split('/', limit = 2).let { it.first() to it.getOrElse(1) { "" } }
-                if (rest.isEmpty()) http.page(site.preview(id))
-                else http.asset(site.previewAsset(id, rest) ?: throw NoSuchFileException(rest))
+                if (rest.isEmpty()) {
+                    val preview = Jsoup.parse(site.preview(id))
+                    preview.outputSettings().prettyPrint(false)
+                    attachLocalFeed(preview, preview = true)
+                    http.page(preview.outerHtml())
+                } else http.asset(site.previewAsset(id, rest) ?: throw NoSuchFileException(rest))
             }
             path in bundledAssets -> http.resource(path.drop(1), mime(path))
             path.startsWith(site.publicPrefix + "/") && path.removePrefix(site.publicPrefix) in bundledAssets ->
@@ -161,6 +166,7 @@ internal class EditorRoutes(private val site: EditorWorkspace) : HttpHandler {
 
     private fun localPage(html: String, base: String): String {
         val doc = Jsoup.parse(html, URI(site.settings.site.documentBaseUrl).resolve(base).toString())
+        attachLocalFeed(doc, preview = false)
         val articleBase = URI(site.settings.site.documentBaseUrl)
         val articles = site.articles().mapTo(mutableSetOf()) { it.path }
         val origin = URI(site.settings.site.documentBaseUrl).resolve("/")
@@ -184,6 +190,18 @@ internal class EditorRoutes(private val site: EditorWorkspace) : HttpHandler {
             }
         }
         return doc.outerHtml()
+    }
+
+    private fun attachLocalFeed(doc: Document, preview: Boolean) {
+        val list = doc.selectFirst("[data-recent-posts]") ?: return
+        // Sandboxed editor frames cannot fetch the feed from the published origin.
+        val feed = site.paths.feedXml
+        list.attr("data-local-feed", if (Files.isRegularFile(feed)) Files.readString(feed) else "")
+        if (preview) {
+            doc.selectFirst("article h1")?.let { list.attr("data-draft-title", it.text()) }
+        } else {
+            list.attr("data-editor-base", site.settings.site.documentBaseUrl.trimEnd('/') + "/")
+        }
     }
 
     private fun encodePath(path: String) = URI(null, null, "/$path", null).rawPath.removePrefix("/")

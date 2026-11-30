@@ -57,7 +57,11 @@ class TagSpec : FunSpec({
 
         service.collectEntries(configuration, root, root).all { !it.needsRender } shouldBe true
         writeEntry(root, "both", "Both tags", listOf("Web"))
-        service.collectEntries(configuration, root, root).all { it.needsRender } shouldBe true
+        val updated = service.collectEntries(configuration, root, root)
+        updated.filter { it.needsRender }.map { it.title }.toSet() shouldBe setOf("Current", "Both tags", "One tag")
+        renderer.renderEntries(configuration, updated)
+        val reranked = current.filePath.parent.resolve("index.html").readText()
+        (reranked.indexOf("One tag") < reranked.indexOf("Both tags")) shouldBe true
     }
 
     test("tag output cannot escape the document root") {

@@ -38,6 +38,38 @@ class IncrementalBuildSpec : FunSpec({
         third.needsRender shouldBe true
     }
 
+    test("an RSS update leaves older HTML and metadata intact except where related posts change") {
+        val root = createTempDirectory("pologen-rss-navigation-")
+        val base = sampleConfiguration()
+        val config = base.copy(tags = base.tags.copy(enabled = true))
+        val renderer = SiteRenderer()
+        fun writePost(path: String, title: String, tag: String) {
+            root.resolve(path).createDirectories().resolve("index.md").writeText("title: $title\ntags: $tag\n\nBody")
+        }
+        fun generate(): List<String> {
+            val entries = MarkdownService().collectEntries(config, root, root)
+            renderer.renderEntries(config, entries)
+            renderer.renderFeed(config, root.resolve("feed.xml"), entries)
+            return entries.filter { it.needsRender }.map { it.title }
+        }
+        writePost("first", "First article", "music")
+        generate()
+        val html = root.resolve("first/index.html")
+        val meta = root.resolve("first/meta.toml")
+        val originalHtml = Files.readString(html)
+        val originalMeta = Files.readString(meta)
+
+        writePost("second", "New article", "books")
+        generate() shouldBe listOf("New article")
+        Files.readString(root.resolve("feed.xml")).contains("<title>New article</title>") shouldBe true
+        Files.readString(html) shouldBe originalHtml
+        Files.readString(meta) shouldBe originalMeta
+
+        writePost("second", "Related article", "music")
+        generate().toSet() shouldBe setOf("First article", "Related article")
+        Files.readString(html).contains("Related article") shouldBe true
+    }
+
     test("second build preserves article image and OGP artifacts") {
         val root = createTempDirectory("pologen-incremental-artifacts-")
         val entryDir = root.resolve("post").also { it.createDirectories() }
