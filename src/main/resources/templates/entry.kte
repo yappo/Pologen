@@ -109,26 +109,6 @@
                         </div>
                     </div>
                 @endif
-                @if (model.toc.isNotEmpty())
-                    <div data-testid="toc-card" class="card bg-slate-900/60 border border-slate-800 lg:sticky lg:top-4">
-                        <div class="card-body">
-                            <h3 class="card-title text-white text-base">Table of contents</h3>
-                            <ul class="menu bg-transparent text-sm text-slate-300">
-                            @for (item in model.toc)
-                                @if (item.level == 3)
-                                    <li class="ml-4">
-                                        <a href="#${item.id}" class="pologen-toc-link">${item.text}</a>
-                                    </li>
-                                @else
-                                    <li>
-                                        <a href="#${item.id}" class="pologen-toc-link">${item.text}</a>
-                                    </li>
-                                @endif
-                            @endfor
-                            </ul>
-                        </div>
-                    </div>
-                @endif
                 <div class="card bg-slate-900/60 border border-slate-800">
                     <div class="card-body">
                         <h3 class="card-title text-white text-base">Recent posts</h3>
@@ -169,6 +149,26 @@
                         </a>
                     </div>
                 </div>
+                @endif
+                @if (model.toc.isNotEmpty())
+                    <div data-testid="toc-card" class="card bg-slate-900/60 border border-slate-800 lg:sticky lg:top-4">
+                        <div class="card-body">
+                            <h3 class="card-title text-white text-base">Table of contents</h3>
+                            <ul class="menu bg-transparent text-sm text-slate-300">
+                            @for (item in model.toc)
+                                @if (item.level == 3)
+                                    <li class="ml-4">
+                                        <a href="#${item.id}" class="pologen-toc-link">${item.text}</a>
+                                    </li>
+                                @else
+                                    <li>
+                                        <a href="#${item.id}" class="pologen-toc-link">${item.text}</a>
+                                    </li>
+                                @endif
+                            @endfor
+                            </ul>
+                        </div>
+                    </div>
                 @endif
             </aside>
         </div>
