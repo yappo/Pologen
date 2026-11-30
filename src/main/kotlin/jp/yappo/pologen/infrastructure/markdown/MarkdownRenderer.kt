@@ -7,6 +7,7 @@ import org.apache.commons.text.StringEscapeUtils
 import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.flavours.commonmark.CommonMarkFlavourDescriptor
 import org.intellij.markdown.html.HtmlGenerator
+import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
@@ -30,8 +31,9 @@ class MarkdownRenderer {
         }, false)
 
     fun render(markdown: String, resizeImage: (String) -> EntryImageMeta? = { null }): RenderedMarkdown {
-        val parser = MarkdownParser(flavour)
-        val parsedTree = parser.buildMarkdownTreeFromString(markdown)
+        val parser = MarkdownParser(flavour, cancellationToken = CancellationToken.NonCancellable)
+        val source: CharSequence = markdown
+        val parsedTree = parser.buildMarkdownTreeFromString(source)
         val tags = imageTags(markdown)
         val html = parsedTree.children.joinToString(separator = "") {
             HtmlGenerator(markdown, it, flavour).generateHtml(tags)

@@ -1,11 +1,14 @@
 package jp.yappo.pologen.infrastructure.markdown
 
-import jp.yappo.pologen.domain.config.ImagesConfig
 import jp.yappo.pologen.domain.config.EntryImageMeta
+import jp.yappo.pologen.domain.config.ImagesConfig
 import jp.yappo.pologen.domain.support.sha256Hex
 import jp.yappo.pologen.infrastructure.image.generateResizedImages
+import jp.yappo.pologen.infrastructure.util.articleImagePath
 import java.io.File
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.relativeTo
@@ -16,7 +19,7 @@ class MarkdownImageProcessor(private val renderer: MarkdownRenderer = MarkdownRe
         entryDir: Path,
         config: ImagesConfig,
         previousImages: List<EntryImageMeta> = emptyList(),
-        findSource: (String) -> Path? = { entryDir.resolve(it).normalize() },
+        findSource: (String) -> Path? = { articleImagePath(entryDir, entryDir, it) },
     ): RenderedMarkdown {
         val configSha256 = sha256Hex(
             "$IMAGE_OUTPUT_FORMAT_VERSION:${config.thumbWidth}:${config.fullMaxWidth}:${config.scaleMethod}:${config.jpegQuality}"
@@ -39,14 +42,15 @@ class MarkdownImageProcessor(private val renderer: MarkdownRenderer = MarkdownRe
             val extension = originalName.substringAfterLast('.', "jpg").ifBlank { "jpg" }
             val destFull = entryDir.resolve("$baseName-full.$extension")
             val destThumb = entryDir.resolve("$baseName-thumb.$extension")
+            if (Files.isSymbolicLink(destFull) || Files.isSymbolicLink(destThumb)) return@render null
             val sourcePathText = entryDir.resolve(relativeSource).normalize().relativeTo(entryDir).toString().replace(File.separatorChar, '/')
             val sourceSha256 = sha256Hex(sourcePath)
             val previous = previousImages.firstOrNull {
                 it.sourcePath == sourcePathText &&
                     it.sourceSha256 == sourceSha256 &&
                     it.configSha256 == configSha256 &&
-                    entryDir.resolve(it.fullPath).isRegularFile() &&
-                    entryDir.resolve(it.thumbPath).isRegularFile()
+                    it.fullPath == destFull.fileName.toString() && destFull.isRegularFile(NOFOLLOW_LINKS) &&
+                    it.thumbPath == destThumb.fileName.toString() && destThumb.isRegularFile(NOFOLLOW_LINKS)
             }
 
             if (previous == null) {

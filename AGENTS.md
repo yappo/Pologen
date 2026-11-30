@@ -7,7 +7,7 @@
 - Gradle outputs everything under `build/`; the shaded executable jar lands in `build/libs/`.
 
 ## Build, Test, and Development Commands
-- `./gradlew build` compiles with Kotlin 2.1.10 and runs the default verification suite.
+- `./gradlew build` compiles the Kotlin sources and runs the default verification suite.
 - `./gradlew test` executes the Kotest/JUnit5 specs; use it before pushing.
 - `./gradlew shadowJar` assembles the distributable jar; run with `java -jar build/libs/Pologen-1.0-SNAPSHOT-all.jar <config.toml>`.
 - `./gradlew clean` resets build artifacts when switching branches.

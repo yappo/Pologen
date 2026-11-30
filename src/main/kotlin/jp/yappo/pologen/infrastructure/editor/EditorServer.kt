@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import com.sun.net.httpserver.HttpHandler
 import jp.yappo.pologen.domain.support.sha256Hex
+import jp.yappo.pologen.infrastructure.util.isPrivateSiteComponent
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Comment
 import org.jsoup.nodes.Document
@@ -59,7 +60,11 @@ internal class EditorRoutes(
         val serve = { handleRequest(exchange) { routeEditor(it, git) } }
         if (exchange.requestURI.path == "/api/git/push") {
             // A remote can take time to respond. Keep draft autosaves on the normal server thread.
-            Thread.startVirtualThread(serve)
+            if (pushing.compareAndSet(false, true)) {
+                Thread.startVirtualThread {
+                    try { serve() } finally { pushing.set(false) }
+                }
+            } else handleRequest(exchange) { throw EditConflict("push を実行中です。完了してから更新してください。") }
         } else serve()
     }
 
@@ -103,14 +108,7 @@ internal class EditorRoutes(
                         emptyMap<String, String>()
                     }
                     "/api/git/commit" -> git.commit(req["revision"].asString, req["message"].asString)
-                    "/api/git/push" -> {
-                        if (!pushing.compareAndSet(false, true)) throw EditConflict("push を実行中です。完了してから更新してください。")
-                        try {
-                            mapOf("head" to git.push(req["head"].asString, req["targetId"].asString))
-                        } finally {
-                            pushing.set(false)
-                        }
-                    }
+                    "/api/git/push" -> mapOf("head" to git.push(req["head"].asString, req["targetId"].asString))
                     "/api/settings" -> site.settingsDocument()
                     "/api/settings/save" -> site.applySettings(req["revision"].asString, req["source"].asString)
                     "/api/rebuild" -> {
@@ -150,6 +148,8 @@ internal class EditorRoutes(
     private fun routeContent(http: HttpExchange) {
         require(http.requestMethod == "GET")
         val path = http.requestURI.path
+        // The index can live beside the private draft store or the blog repository.
+        if (path.split('/').any(::isPrivateSiteComponent)) throw NoSuchFileException(path)
         when {
             path in setOf("/editor.css", "/preview.js") -> http.resource("editor$path", mime(path))
             path == "/preview-shell" -> http.page("""
@@ -162,6 +162,7 @@ internal class EditorRoutes(
             """.trimIndent())
             path == "/view" -> {
                 val post = http.optionalQuery("article")
+                if (post != null && site.articles().none { it.path == post }) throw NoSuchFileException(post)
                 val page = if (post == null) site.paths.indexHtml else inside(site.root, Path.of(post).resolve("index.html").toString())
                 val pageBase = if (post == null) site.settings.site.blogTopUrl else
                     site.settings.site.documentBaseUrl.trimEnd('/') + "/" + encodePath(post) + "/"
@@ -289,6 +290,7 @@ internal class EditorRoutes(
     private fun HttpExchange.asset(path: Path) {
         val type = mime(path.toString())
         require(type != "application/octet-stream" && Files.isRegularFile(path))
+        responseHeaders.set("Cross-Origin-Resource-Policy", "same-origin")
         responseHeaders.set("Content-Security-Policy", "sandbox")
         responseHeaders.set("Content-Type", type)
         sendResponseHeaders(200, Files.size(path))

@@ -51,7 +51,7 @@ test("write, resume, preview and apply an article from the local blog", async ({
         .replace('documentRoot = "htdocs"', 'documentRoot = "htdocs/entry"')
         .replace('documentBaseUrl = "http://127.0.0.1:4174"', 'documentBaseUrl = "http://127.0.0.1:4174/entry/"')
     fs.writeFileSync(path.join(directory, "config.toml"), config + '\n[assets]\nstylesheets = ["/daisy.css"]\n')
-    fs.copyFileSync(require.resolve("daisyui/dist/full.css"), path.join(directory, "htdocs/daisy.css"))
+    fs.copyFileSync(require.resolve("daisyui/daisyui.css"), path.join(directory, "htdocs/daisy.css"))
     fs.writeFileSync(path.join(oldPost, "index.md"), "title: 既存の記事\n\n## 見出し\n\n本文")
     // Previously generated articles have neither a theme attribute nor a prefixed asset URL.
     fs.writeFileSync(path.join(oldPost, "index.html"), `<!doctype html>
@@ -622,7 +622,6 @@ test("reviews the blog's staged and unstaged changes without leaving the draft",
     fs.copyFileSync("build/e2e-site/config.toml", path.join(directory, "config.toml"))
     const article = path.join(directory, "readme.md")
     fs.writeFileSync(article, "ブログの原文\n")
-    fs.writeFileSync(path.join(directory, ".gitignore"), ".pologen/\n")
     const server = await startEditor(directory)
     try {
         await page.goto(server.url)
@@ -634,6 +633,7 @@ test("reviews the blog's staged and unstaged changes without leaving the draft",
         const dialog = page.getByRole("dialog", {name:"ブログの差分"})
         await expect(dialog).toContainText("Git リポジトリが見つかりません")
         git("init", "-q"); git("add", "."); git("commit", "-qm", "initial")
+        expect(git("ls-files", ".pologen").toString()).toBe("")
         const reload = dialog.getByRole("button", {name:"更新", exact:true})
         await reload.click()
         await expect(dialog).toContainText("未コミットの変更はありません")
@@ -710,6 +710,10 @@ test("commits the reviewed files and retries a rejected push from the diff dialo
         fs.writeFileSync(path.join(blog, "article.md"), "次の編集\n")
         // Move the local receiving repository offline without changing the reviewed destination.
         fs.renameSync(remote, remote + ".offline")
+        // Keep the post-push refresh in flight while the dialog is closed and reopened.
+        let captureRefresh
+        const pendingRefresh = new Promise(resolve => { captureRefresh = resolve })
+        await page.route("**/api/git/changes", captureRefresh, {times: 1})
         await submit.click()
         await expect(dialog.getByRole("status")).toContainText("手元にコミット済み")
         const first = git(blog, "rev-parse", "HEAD")
@@ -717,9 +721,10 @@ test("commits the reviewed files and retries a rejected push from the diff dialo
         expect(git(blog, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")).toBe("article.md")
         fs.renameSync(remote + ".offline", remote)
         expect(git(remote, "rev-parse", "main")).toBe(initial)
-        // Recovery must also work after the dialog has been closed and reopened.
+        const refresh = await pendingRefresh
         await dialog.getByRole("button", {name:"閉じる"}).click()
         await page.getByRole("button", {name:"ブログの差分"}).click()
+        await refresh.continue()
         await expect(dialog.locator("#diffPushHead")).toContainText(first.slice(0, 8) + "　ブログ記事を追加")
         await dialog.getByRole("button", {name:"既存のコミットを push"}).click()
         await expect(dialog.getByRole("status")).toContainText("origin/main に push しました")

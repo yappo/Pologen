@@ -1,10 +1,108 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss" source(none);
+@source "../main/resources/templates";
+@source "../main/resources/assets/pologen.js";
+
+@plugin "daisyui" {
+    themes: false;
+}
+@plugin "@tailwindcss/typography";
+
+/* Design tokens used by the published templates before the v4 migration. */
+@theme {
+    --font-sans: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+    --color-slate-100: #f1f5f9;
+    --color-slate-200: #e2e8f0;
+    --color-slate-300: #cbd5e1;
+    --color-slate-400: #94a3b8;
+    --color-slate-500: #64748b;
+    --color-slate-600: #475569;
+    --color-slate-700: #334155;
+    --color-slate-800: #1e293b;
+    --color-slate-900: #0f172a;
+    --color-slate-950: #020617;
+    --color-sky-200: #bae6fd;
+    --color-sky-300: #7dd3fc;
+    --color-sky-400: #38bdf8;
+    --color-violet-300: #c4b5fd;
+    --color-violet-400: #a78bfa;
+    --color-gray-200: #e5e7eb;
+}
+
+:root {
+    color-scheme: light dark;
+    --radius-box: var(--rounded-box, 1rem);
+    --card-p: var(--padding-card, 2rem);
+    --cardtitle-fs: 1.25rem;
+    --radius-field: var(--rounded-btn, .5rem);
+}
+
+/* Preserve the sRGB blending of the original palette in each browser engine. */
+@layer utilities {
+    .bg-slate-900\/40 { background-color: rgb(15 23 42 / 40%); }
+    .bg-slate-900\/50 { background-color: rgb(15 23 42 / 50%); }
+    .bg-slate-900\/60 { background-color: rgb(15 23 42 / 60%); }
+    .shadow-slate-900\/40 { --tw-shadow-color: rgb(15 23 42 / 40%); }
+    [class~="[&_a]:decoration-sky-400/70"] a { text-decoration-color: rgb(56 189 248 / 70%); }
+    [class~="[&_a:visited]:decoration-violet-400/70"] a:visited { text-decoration-color: rgb(167 139 250 / 70%); }
+}
+
+@layer base {
+    *, ::before, ::after { border-color: var(--color-gray-200); }
+    button, [role="button"] { cursor: pointer; }
+}
+
+[data-theme="dark"] { color-scheme: dark; }
+.card:not(:focus-visible) { outline: none; transition: none; }
+.card-body { font-size: inherit; }
+.menu { width: auto; }
+.menu .pologen-toc-link { padding: .5rem 1rem; }
+
+.prose :where(code):not(:where(pre *, .not-prose *)) {
+    padding: 1px 8px;
+    border-radius: var(--rounded-badge, 1.9rem);
+    font-weight: 600;
+    background-color: oklch(74.6477% .0216 264.436 / .1);
+}
+
+@media (min-width: 40rem) {
+    .leading-relaxed.sm\:text-lg { line-height: 1.75rem; }
+    .leading-snug.sm\:text-2xl { line-height: 2rem; }
+}
+
+@media (min-width: 48rem) {
+    h1.md\:text-4xl { line-height: 2.5rem; }
+    .prose h2 { line-height: 2.25rem; }
+    .prose h3 { line-height: 2rem; }
+}
+
+/* Keep the two published column widths precise through CSS minification. */
+@media (min-width: 64rem) {
+    .lg\:w-1\/3, .lg\:w-2\/3 { --site-columns: 3; }
+    .lg\:w-1\/3 { width: calc(100% / var(--site-columns)); }
+    .lg\:w-2\/3 { width: calc(200% / var(--site-columns)); }
+}
 
 /* Keep the inverted typography palette when a blog loads daisyUI's :root .prose later. */
 :root .prose[class~="prose-invert"] {
     @apply prose-invert;
+    --tw-prose-invert-body: #d1d5db;
+    --tw-prose-invert-headings: #fff;
+    --tw-prose-invert-lead: #9ca3af;
+    --tw-prose-invert-links: #fff;
+    --tw-prose-invert-bold: #fff;
+    --tw-prose-invert-counters: #9ca3af;
+    --tw-prose-invert-bullets: #4b5563;
+    --tw-prose-invert-hr: #374151;
+    --tw-prose-invert-quotes: #f3f4f6;
+    --tw-prose-invert-quote-borders: #374151;
+    --tw-prose-invert-captions: #9ca3af;
+    --tw-prose-invert-kbd: #fff;
+    --tw-prose-invert-kbd-shadows: 255 255 255;
+    --tw-prose-invert-code: #fff;
+    --tw-prose-invert-pre-code: #d1d5db;
+    --tw-prose-invert-pre-bg: rgba(0,0,0,.5);
+    --tw-prose-invert-th-borders: #4b5563;
+    --tw-prose-invert-td-borders: #374151;
 }
 
 .pologen-figure {

@@ -1,5 +1,6 @@
 package jp.yappo.pologen.infrastructure.image
 
+import jp.yappo.pologen.infrastructure.util.writeGeneratedFile
 import org.imgscalr.Scalr
 import java.awt.Color
 import java.awt.image.BufferedImage
@@ -22,13 +23,33 @@ fun generateResizedImages(
     destFull.parent?.let { Files.createDirectories(it) }
     destThumb.parent?.let { Files.createDirectories(it) }
 
-    val original = ImageIO.read(source.toFile()) ?: error("Unsupported image: $source")
+    val original = readImage(source) ?: error("Unsupported image: $source")
     val fullImage = resizeToWidth(original, fullMaxWidth, scaleMethod)
     val thumbImage = resizeToWidth(original, thumbWidth, scaleMethod)
 
     writeImage(fullImage, destFull, jpegQuality)
     writeImage(thumbImage, destThumb, jpegQuality)
 }
+
+// Budget for a decoded raster, RGB conversion and scaling buffers before allocating any of them.
+internal fun checkImageDimensions(width: Int, height: Int) {
+    val pixels = width.toLong() * height
+    require(width > 0 && height > 0 && pixels <= Runtime.getRuntime().maxMemory() / 16) {
+        "Image dimensions exceed the JVM's processing budget: ${width}x$height"
+    }
+}
+
+internal fun readImage(source: Path): BufferedImage? =
+    ImageIO.createImageInputStream(source.toFile())?.use { input ->
+        val reader = ImageIO.getImageReaders(input).asSequence().firstOrNull() ?: return@use null
+        try {
+            reader.setInput(input, true, true)
+            checkImageDimensions(reader.getWidth(0), reader.getHeight(0))
+            reader.read(0)
+        } finally {
+            reader.dispose()
+        }
+    }
 
 private fun resizeToWidth(
     image: BufferedImage,
@@ -56,11 +77,15 @@ private fun writeImage(image: BufferedImage, dest: Path, quality: Float) {
     val extension = dest.fileName.toString().substringAfterLast('.', "").lowercase()
     when (extension) {
         "jpg", "jpeg" -> writeJpeg(image, dest, quality)
-        else -> writeWithImageIo(image, dest, extension)
+        else -> writeGeneratedFile(dest) { writeWithImageIo(image, it, extension) }
     }
 }
 
 fun writeJpeg(image: BufferedImage, dest: Path, quality: Float) {
+    writeGeneratedFile(dest) { writeJpegFile(image, it, quality) }
+}
+
+private fun writeJpegFile(image: BufferedImage, dest: Path, quality: Float) {
     val clamped = quality.coerceIn(0f, 1f)
     val writer = ImageIO.getImageWritersByFormatName("jpg").asSequence().firstOrNull()
         ?: error("No JPEG writer found")

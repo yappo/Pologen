@@ -201,9 +201,9 @@ export function setupDiff(api: (action: string, data?: Record<string, unknown>) 
         try { await task() }
         catch (error) { status(error.message, true) }
         finally {
-            if (dialog.open) await reload()
             busy = false
-            controls()
+            if (dialog.open) await reload()
+            else controls()
         }
     }
     async function updateStage(paths: string[]) {
@@ -317,7 +317,12 @@ export function setupDiff(api: (action: string, data?: Record<string, unknown>) 
     }
     for (const b of stages.querySelectorAll("button")) b.onclick = () => { stage = b.value as Stage; display() }
     reloadButton.onclick = () => { status(""); reload() }
-    dialog.onclose = () => { listRequest++; detailRequest++; panel.replaceChildren() }
+    dialog.onclose = () => {
+        if (dialog.open) return
+        listRequest++
+        detailRequest++
+        panel.replaceChildren()
+    }
     button.hidden = false
     button.onclick = () => { dialog.showModal(); if (!busy) reload() }
 }
